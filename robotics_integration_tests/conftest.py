@@ -24,6 +24,7 @@ from robotics_integration_tests.custom_containers.azurite import (
     create_azurite_container,
     azurite_connection_string_for_containers,
     ensure_blob_containers,
+    wait_for_azurite_blob_service,
     ArmadaStorage,
     AzuriteStorageContainer,
 )
@@ -246,16 +247,20 @@ def armada_storage(network: Network, test_id: str):
     with ExitStack() as stack:
         azurite_containers: Dict[str, AzuriteStorageContainer] = {}
 
-        for azurite_container_alias in settings.AZURITE_ALIASES:
-            container: StreamLoggingDockerContainer = stack.enter_context(
+        started_containers: dict[str, StreamLoggingDockerContainer] = {
+            azurite_container_alias: stack.enter_context(
                 create_azurite_container(
                     network=network,
                     name=azurite_container_alias,
                     test_id=test_id,
                 )
             )
+            for azurite_container_alias in settings.AZURITE_ALIASES
+        }
 
+        for azurite_container_alias, container in started_containers.items():
             wait_for_port_mapping_to_be_available(container=container, port=10000)
+            wait_for_azurite_blob_service(container)
 
             docker_connection_string: str = azurite_connection_string_for_containers(
                 settings.AZURITE_ACCOUNT,
