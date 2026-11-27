@@ -3,11 +3,14 @@ from typing import Dict
 from azure.core.exceptions import ResourceExistsError
 from azure.storage.blob import BlobServiceClient
 from docker.models.networks import Network
+from testcontainers.core.wait_strategies import LogMessageWaitStrategy
 
 from robotics_integration_tests.custom_containers.stream_logging_docker_container import (
     StreamLoggingDockerContainer,
 )
 from robotics_integration_tests.settings.settings import settings
+
+_BLOB_SERVICE_LISTENING_LOG = "Azurite Blob service is successfully listening"
 
 
 class AzuriteStorageContainer:
@@ -48,6 +51,14 @@ def create_azurite_container(
         .with_env("AZURITE_ACCOUNTS", accounts)
     )
     return container
+
+
+def wait_for_azurite_blob_service(
+    container: StreamLoggingDockerContainer, timeout: float = 60
+) -> None:
+    LogMessageWaitStrategy(_BLOB_SERVICE_LISTENING_LOG).with_startup_timeout(
+        timeout
+    ).wait_until_ready(container)
 
 
 def azurite_connection_string_for_containers(
