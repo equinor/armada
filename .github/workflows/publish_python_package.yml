@@ -5,6 +5,12 @@ name: Publish python package
 
 on:
   workflow_call:
+    inputs:
+      project-path:
+        description: "Path to the project directory containing pyproject.toml"
+        required: false
+        type: string
+        default: '.'
     secrets:
       PYPI_TOKEN:
         required: true
@@ -16,6 +22,9 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.project-path }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd #v6
         with:
