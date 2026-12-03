@@ -5,6 +5,11 @@ from robotics_integration_tests.custom_containers.isar import (
     RobotConfig,
 )
 from robotics_integration_tests.settings.settings import settings
+from robotics_integration_tests.ui.flotilla import (
+    FlotillaUser,
+    schedule_dummy_mission,
+)
+from robotics_integration_tests.ui.users import HULDRA_OPERATOR
 from robotics_integration_tests.utilities.authentication_assertions import (
     assert_cannot_interfere_with_running_mission,
 )
@@ -12,7 +17,6 @@ from robotics_integration_tests.utilities.blob_storage import (
     wait_for_all_mission_blobs,
 )
 from robotics_integration_tests.utilities.flotilla_backend_api import (
-    schedule_dummy_mission,
     wait_for_all_mission_run_statuses,
     wait_for_all_robot_statuses,
 )
@@ -44,13 +48,17 @@ ROSTER: List[RobotConfig] = [
 
 def test_robots_play_out_their_missions_without_interference(
     armada_with_robot_roster,
+    sign_in_to_flotilla,
 ) -> None:
     """Each robot is given one mission and is then left alone."""
     armada: Armada = armada_with_robot_roster(ROSTER)
     backend_url: str = armada.flotilla_backend.backend_url
 
+    operator: FlotillaUser = sign_in_to_flotilla(HULDRA_OPERATOR)
     mission_runs: Dict[str, Dict] = {
-        robot.name: schedule_dummy_mission(backend_url, armada.robots[robot.name])
+        robot.name: schedule_dummy_mission(
+            backend_url, operator, armada.robots[robot.name]
+        )
         for robot in ROSTER
     }
 
@@ -71,6 +79,10 @@ def test_robots_play_out_their_missions_without_interference(
         backend_url,
         {robot.name: _expected_robot_status(robot) for robot in ROSTER},
     )
+    for robot in ROSTER:
+        operator.expect_robot_status(
+            armada.robots[robot.name], _expected_robot_status(robot)
+        )
 
     _assert_blobs_and_notifications(armada, mission_runs)
 

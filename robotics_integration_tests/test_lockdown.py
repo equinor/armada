@@ -7,12 +7,13 @@ from robotics_integration_tests.custom_containers.isar import (
     IsarRobot,
     RobotConfig,
 )
-from robotics_integration_tests.utilities.flotilla_backend_api import (
-    clear_emergency_state,
-    is_robot_status,
-    pause_mission,
+from robotics_integration_tests.ui.flotilla import (
+    FlotillaUser,
     schedule_dummy_mission,
-    send_all_robots_to_lockdown,
+)
+from robotics_integration_tests.ui.users import HULDRA_OPERATOR, KAARSTO_OPERATOR
+from robotics_integration_tests.utilities.flotilla_backend_api import (
+    is_robot_status,
     wait_for_all_mission_run_statuses,
     wait_for_all_robot_statuses,
     wait_for_mission_run_status,
@@ -75,6 +76,7 @@ ROSTER = [*LOCKED_DOWN_ROBOTS, BYSTANDER]
 
 def test_lockdown_of_one_plant_leaves_another_plant_alone(
     armada_with_robot_roster,
+    sign_in_to_flotilla,
 ) -> None:
     """Lockdown is installation-wide. A robot on another plant than the one
     that is locked down must carry on.
@@ -88,9 +90,17 @@ def test_lockdown_of_one_plant_leaves_another_plant_alone(
     bystander: IsarRobot = armada.robots[BYSTANDER_ON_ANOTHER_PLANT]
     paused: IsarRobot = armada.robots[LOCKDOWN_WHILE_RETURN_HOME_PAUSED]
 
+    # Each operator holds the role for one plant, and is shown that plant only.
+    locking_down: FlotillaUser = sign_in_to_flotilla(
+        KAARSTO_OPERATOR, plant=LOCKED_DOWN_PLANT
+    )
+    on_other_plant: FlotillaUser = sign_in_to_flotilla(
+        HULDRA_OPERATOR, plant=OTHER_PLANT
+    )
+
     # ReturnHomePaused has no timer, so this robot is parked there first and
     # the timing of the other two is left alone.
-    paused_run: Dict = schedule_dummy_mission(backend_url, paused)
+    paused_run: Dict = schedule_dummy_mission(backend_url, locking_down, paused)
     wait_for_robot_status(
         backend_url,
         LOCKDOWN_WHILE_RETURN_HOME_PAUSED,
@@ -98,7 +108,7 @@ def test_lockdown_of_one_plant_leaves_another_plant_alone(
         timeout=TIMEOUT_SECONDS,
     )
     # ReturningHome -> PausingReturnHome -> ReturnHomePaused
-    pause_mission(backend_url, paused.robot_id)
+    locking_down.pause_mission(paused)
     wait_for_robot_status(
         backend_url,
         LOCKDOWN_WHILE_RETURN_HOME_PAUSED,
@@ -106,8 +116,10 @@ def test_lockdown_of_one_plant_leaves_another_plant_alone(
         timeout=TIMEOUT_SECONDS,
     )
 
-    idle_run: Dict = schedule_dummy_mission(backend_url, idle)
-    interrupted_run: Dict = schedule_dummy_mission(backend_url, on_mission)
+    idle_run: Dict = schedule_dummy_mission(backend_url, locking_down, idle)
+    interrupted_run: Dict = schedule_dummy_mission(
+        backend_url, locking_down, on_mission
+    )
 
     wait_for_mission_run_status(
         backend_url, idle_run["id"], "Successful", timeout=TIMEOUT_SECONDS
@@ -123,10 +135,10 @@ def test_lockdown_of_one_plant_leaves_another_plant_alone(
     # LockdownWithMission
     # ReturnHomePaused -> GoingToLockdown -> Lockdown, by resuming the paused
     # return home rather than starting a new one
-    send_all_robots_to_lockdown(backend_url, LOCKED_DOWN_PLANT.installation_code)
+    locking_down.send_robots_to_dock()
     # A robot caught by a lockdown holds its mission until release, so this
     # mission can only succeed if the bystander's plant is unaffected.
-    bystander_run: Dict = schedule_dummy_mission(backend_url, bystander)
+    bystander_run: Dict = schedule_dummy_mission(backend_url, on_other_plant, bystander)
 
     wait_for_all_robot_statuses(
         backend_url,
@@ -139,13 +151,14 @@ def test_lockdown_of_one_plant_leaves_another_plant_alone(
     wait_for_robot_status(
         backend_url, BYSTANDER_ON_ANOTHER_PLANT, "Home", timeout=TIMEOUT_SECONDS
     )
+    on_other_plant.expect_robot_status(bystander, "Home")
     for robot in LOCKED_DOWN_ROBOTS:
         assert is_robot_status(backend_url, robot.name, "Lockdown"), (
             f"{robot.name} must still be in Lockdown when "
             f"{BYSTANDER_ON_ANOTHER_PLANT} has completed its mission"
         )
 
-    clear_emergency_state(backend_url, LOCKED_DOWN_PLANT.installation_code)
+    locking_down.dismiss_robots_from_dock()
 
     # Flotilla shows Lockdown and LockdownWithMission alike. Only the latter
     # has a mission to resume on release.
@@ -163,3 +176,5 @@ def test_lockdown_of_one_plant_leaves_another_plant_alone(
         {robot.name: "Home" for robot in LOCKED_DOWN_ROBOTS},
         timeout=TIMEOUT_SECONDS,
     )
+    for robot in (idle, on_mission, paused):
+        locking_down.expect_robot_status(robot, "Home")

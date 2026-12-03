@@ -8,7 +8,7 @@ from datetime import datetime
 from functools import partial
 from itertools import permutations
 from pathlib import Path
-from typing import Dict, List, NamedTuple
+from typing import Callable, Dict, Generator, List, NamedTuple
 
 # Disable the testcontainers Reaper (Ryuk) before any testcontainers import.
 # Ryuk is started lazily on the first container.start() call and queries its
@@ -19,7 +19,9 @@ from typing import Dict, List, NamedTuple
 os.environ.setdefault("TESTCONTAINERS_RYUK_DISABLED", "true")
 
 import pytest
+import requests
 from loguru import logger
+from playwright.sync_api import Browser, BrowserContext
 from testcontainers.core.container import DockerContainer
 from testcontainers.core.network import Network
 
@@ -36,9 +38,20 @@ from robotics_integration_tests.custom_containers.flotilla_backend import (
     create_flotilla_backend_container,
     FlotillaBackend,
 )
+from robotics_integration_tests.custom_containers.flotilla_frontend import (
+    create_flotilla_frontend_container,
+    FlotillaFrontend,
+)
+from robotics_integration_tests.custom_containers.gateway import (
+    HTTPS_PORT,
+    Gateway,
+    create_gateway_container,
+)
 from robotics_integration_tests.custom_containers.isar import (
     create_isar_robot_container,
+    HULDRA,
     IsarRobot,
+    Plant,
     RobotConfig,
 )
 from robotics_integration_tests.custom_containers.migrations_runner import (
@@ -71,6 +84,10 @@ from robotics_integration_tests.custom_containers.stream_logging_docker_containe
     StreamLoggingDockerContainer,
 )
 from robotics_integration_tests.settings.settings import settings
+from robotics_integration_tests.ui.browser import chromium_arguments
+from robotics_integration_tests.ui.flotilla import FlotillaUser
+from robotics_integration_tests.ui.users import User
+from robotics_integration_tests.utilities.certificates import CertificateAuthority
 from robotics_integration_tests.utilities.mqtt_credentials import (
     MqttCredentials,
     generate_mqtt_credentials,
@@ -109,6 +126,7 @@ def _pull_latest_images() -> None:
     """
     amd64_images = [
         settings.FLOTILLA_BACKEND_IMAGE,
+        settings.FLOTILLA_FRONTEND_IMAGE,
         settings.FLOTILLA_BROKER_IMAGE,
         settings.ISAR_ROBOT_IMAGE,
         settings.SARA_IMAGE,
@@ -117,6 +135,7 @@ def _pull_latest_images() -> None:
         settings.POSTGRESQL_IMAGE,
         settings.AZURITE_IMAGE,
         settings.KEYCLOAK_IMAGE,
+        settings.GATEWAY_IMAGE,
     ]
 
     for image in amd64_images:
@@ -198,6 +217,48 @@ def keycloak(network: Network, test_id: str):
             yield issuer
         finally:
             reset_issuer()
+
+
+@pytest.fixture
+def certificate_authority() -> CertificateAuthority:
+    """A throwaway authority signing every server certificate of this test."""
+    return CertificateAuthority()
+
+
+@pytest.fixture
+def ca_certificate_file(
+    certificate_authority: CertificateAuthority, tmp_path: Path
+) -> Path:
+    """The authority's certificate, for whatever must trust the gateway."""
+    path: Path = tmp_path / "ca.pem"
+    path.write_text(certificate_authority.certificate)
+    return path
+
+
+@pytest.fixture
+def gateway(
+    network: Network,
+    keycloak: Keycloak,
+    certificate_authority: CertificateAuthority,
+    ca_certificate_file: Path,
+    tmp_path: Path,
+    test_id: str,
+):
+    """The one way in for browsers, and the services' way to the identity provider.
+
+    Started before the services, which validate their first token through it.
+    """
+    container, gateway = create_gateway_container(
+        network=network,
+        certificate_authority=certificate_authority,
+        ca_certificate_file=ca_certificate_file,
+        configuration_directory=tmp_path / "gateway",
+        test_id=test_id,
+    )
+    with container:
+        wait_for_port_mapping_to_be_available(container=container, port=HTTPS_PORT)
+        gateway.wait_until_ready()
+        yield gateway
 
 
 FLOTILLA_DATABASE_CONNECTION_STRING: str = (
@@ -336,9 +397,11 @@ def armada_storage(network: Network, test_id: str):
 
 
 @pytest.fixture
-def mqtt_credentials() -> MqttCredentials:
-    """A throwaway CA, broker certificate and password set for this test run."""
-    return generate_mqtt_credentials(broker_hostname=settings.FLOTILLA_BROKER_ALIAS)
+def mqtt_credentials(certificate_authority: CertificateAuthority) -> MqttCredentials:
+    """A throwaway broker certificate and password set for this test."""
+    return generate_mqtt_credentials(
+        certificate_authority, broker_hostname=settings.FLOTILLA_BROKER_ALIAS
+    )
 
 
 @pytest.fixture
@@ -379,6 +442,7 @@ def teams_webhook_receiver(network: Network, test_id: str):
 def flotilla_backend(
     network: Network,
     keycloak: Keycloak,
+    gateway: Gateway,
     flotilla_database: FlotillaDatabase,
     teams_webhook_receiver: TeamsWebhookReceiver,
     mqtt_credentials: MqttCredentials,
@@ -387,6 +451,7 @@ def flotilla_backend(
     with create_flotilla_backend_container(
         network=network,
         keycloak=keycloak,
+        ca_certificate_file=gateway.ca_certificate_file,
         database_connection_string=flotilla_database.connection_string,
         teams_notification_webhook_url=teams_webhook_receiver.internal_url,
         mqtt_credentials=mqtt_credentials,
@@ -419,6 +484,7 @@ def flotilla_backend(
 def sara(
     network: Network,
     keycloak: Keycloak,
+    gateway: Gateway,
     sara_database: SaraDatabase,
     armada_storage: ArmadaStorage,
     mqtt_credentials: MqttCredentials,
@@ -427,6 +493,7 @@ def sara(
     with create_sara_container(
         network=network,
         keycloak=keycloak,
+        ca_certificate_file=gateway.ca_certificate_file,
         database_connection_string=sara_database.connection_string,
         raw_storage_connection_string=armada_storage.azurite_containers[
             settings.SARA_RAW_STORAGE_CONTAINER
@@ -456,10 +523,31 @@ def sara(
 
 
 @pytest.fixture
+def flotilla_frontend(
+    network: Network,
+    gateway: Gateway,
+    flotilla_backend: FlotillaBackend,
+    test_id: str,
+):
+    with create_flotilla_frontend_container(
+        network=network,
+        image=settings.FLOTILLA_FRONTEND_IMAGE,
+        name=settings.FLOTILLA_FRONTEND_NAME,
+        port=settings.FLOTILLA_FRONTEND_PORT,
+        alias=settings.FLOTILLA_FRONTEND_ALIAS,
+        test_id=test_id,
+    ) as container:
+        wait_for_frontend_to_be_served(gateway)
+        yield FlotillaFrontend(container=container, url=gateway.flotilla_url)
+
+
+@pytest.fixture
 def armada_without_robots(
     network: Network,
     test_id: str,
     keycloak: Keycloak,
+    gateway: Gateway,
+    flotilla_frontend: FlotillaFrontend,
     flotilla_broker: FlotillaBroker,
     flotilla_database: FlotillaDatabase,
     flotilla_backend: FlotillaBackend,
@@ -474,6 +562,8 @@ def armada_without_robots(
     armada.network = network
     armada.test_id = test_id
     armada.keycloak = keycloak
+    armada.gateway = gateway
+    armada.flotilla_frontend = flotilla_frontend
     armada.sara_database = sara_database
     armada.sara = sara
     armada.flotilla_database = flotilla_database
@@ -533,7 +623,8 @@ def _start_robot_roster(
         container = stack.enter_context(
             create_isar_robot_container(
                 network=armada.network,
-                openid_config_url=armada.keycloak.internal_openid_config_url,
+                openid_config_url=armada.keycloak.openid_config_url,
+                ca_certificate_file=armada.gateway.ca_certificate_file,
                 mqtt_credentials=armada.mqtt_credentials,
                 config=robot_config,
                 image=settings.ISAR_ROBOT_IMAGE,
@@ -592,6 +683,74 @@ def armada_with_robot_roster(armada_without_robots: Armada):
             return _start_robot_roster(armada_without_robots, roster, stack)
 
         yield _start
+
+
+@pytest.fixture
+def browser(
+    launch_browser: Callable[..., Browser], gateway: Gateway
+) -> Generator[Browser, None, None]:
+    """A browser outside the Docker network, reaching the stack as a user does.
+
+    Replaces pytest-playwright's session-wide browser: the gateway's port differs
+    per test, and the browser is told of it when launched.
+    """
+    browser: Browser = launch_browser(args=chromium_arguments(gateway))
+    yield browser
+    browser.close()
+
+
+@pytest.fixture
+def sign_in_to_flotilla(
+    new_context: Callable[..., BrowserContext], flotilla_frontend: FlotillaFrontend
+) -> Callable[..., FlotillaUser]:
+    """Factory signing a user in to Flotilla in a browser context of their own.
+
+    Each call is a separate person at a separate machine: nothing is shared
+    between the contexts.
+    """
+
+    def _sign_in(
+        user: User, plant: Plant = HULDRA, may_operate: bool = True
+    ) -> FlotillaUser:
+        flotilla_user = FlotillaUser(
+            page=new_context().new_page(),
+            user=user,
+            flotilla_url=flotilla_frontend.url,
+            plant=plant,
+            may_operate=may_operate,
+        )
+        flotilla_user.open_plant()
+        return flotilla_user
+
+    return _sign_in
+
+
+def wait_for_frontend_to_be_served(gateway: Gateway, timeout: int = 60) -> None:
+    """Block until the frontend answers through the gateway, signing in at the realm."""
+    deadline: float = time.monotonic() + timeout
+    last_error: Exception | str | None = None
+    while time.monotonic() < deadline:
+        try:
+            response = gateway.request("GET", gateway.flotilla_url, timeout=5)
+            if response.ok:
+                break
+            last_error = f"{response.status_code} from {gateway.flotilla_url}"
+        except requests.RequestException as error:
+            last_error = error
+        time.sleep(0.5)
+    else:
+        raise TimeoutError(
+            f"frontend was not served through the gateway within {timeout}s: "
+            f"{last_error}"
+        )
+
+    # An image without VITE_AUTH_AUTHORITY signs in at Entra ID whatever it is
+    # given, and every test would time out at a Microsoft login page.
+    assert f"window.VITE_AUTH_AUTHORITY = '{settings.ISSUER_URL}'" in response.text, (
+        f"The frontend image {settings.FLOTILLA_FRONTEND_IMAGE} does not take its "
+        "authority from VITE_AUTH_AUTHORITY, so it cannot sign in at the local "
+        "realm. Use an image built from a flotilla version that supports it."
+    )
 
 
 def wait_for_port_mapping_to_be_available(

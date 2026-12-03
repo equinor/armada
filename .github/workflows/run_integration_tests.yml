@@ -55,6 +55,7 @@ env:
   # These are repository paths within the registry, not complete image refs.
   REGISTRY: ghcr.io
   FLOTILLA_BACKEND_REPOSITORY: equinor/flotilla-backend
+  FLOTILLA_FRONTEND_REPOSITORY: equinor/flotilla-frontend
   FLOTILLA_BROKER_REPOSITORY: equinor/flotilla-broker
   ISAR_ROBOT_REPOSITORY: equinor/isar-robot
   SARA_REPOSITORY: equinor/sara
@@ -94,6 +95,7 @@ jobs:
           {
             echo "registry=${REGISTRY}"
             echo "flotilla_backend=${REGISTRY}/${{ env.FLOTILLA_BACKEND_REPOSITORY }}:${TAG}"
+            echo "flotilla_frontend=${REGISTRY}/${{ env.FLOTILLA_FRONTEND_REPOSITORY }}:${TAG}"
             echo "flotilla_broker=${REGISTRY}/${{ env.FLOTILLA_BROKER_REPOSITORY }}:${TAG}"
             echo "isar_robot=${REGISTRY}/${{ env.ISAR_ROBOT_REPOSITORY }}:${TAG}"
             echo "sara=${SARA_IMAGE_OVERRIDE:-${REGISTRY}/${SARA_REPOSITORY}:${TAG}}"
@@ -113,6 +115,12 @@ jobs:
         working-directory: integration-tests
         run: uv sync --frozen
 
+      # The operator's actions are clicks in the Flotilla frontend, in a browser
+      # on the runner that reaches the stack through its gateway.
+      - name: Install the browser
+        working-directory: integration-tests
+        run: uv run --frozen playwright install --with-deps chromium
+
       # Kept out of the integration run on purpose. pytest-xdist queues two tests
       # per worker, so sharing a session with these fast tests leaves half of the
       # workers without an integration test until the first ones have finished.
@@ -124,6 +132,7 @@ jobs:
         working-directory: integration-tests
         env:
           FLOTILLA_BACKEND_IMAGE: ${{ steps.images.outputs.flotilla_backend }}
+          FLOTILLA_FRONTEND_IMAGE: ${{ steps.images.outputs.flotilla_frontend }}
           FLOTILLA_BROKER_IMAGE: ${{ steps.images.outputs.flotilla_broker }}
           POSTGRESQL_IMAGE: ${{ steps.images.outputs.postgres }}
           ISAR_ROBOT_IMAGE: ${{ steps.images.outputs.isar_robot }}
@@ -132,4 +141,17 @@ jobs:
           GIT_REPOSITORY_FOR_MIGRATIONS_REF: ${{ steps.images.outputs.git_ref }}
           SARA_GIT_REPOSITORY_FOR_MIGRATIONS_REF: ${{ steps.images.outputs.sara_git_ref }}
 
-        run: uv run --frozen pytest -s -n auto --ignore=robotics_integration_tests/unit robotics_integration_tests
+        run: >-
+          uv run --frozen pytest -s -n auto
+          --tracing retain-on-failure --screenshot only-on-failure
+          --ignore=robotics_integration_tests/unit robotics_integration_tests
+
+      # A trace replays what the browser showed and did, step by step:
+      # `playwright show-trace trace.zip`, or drop it on trace.playwright.dev.
+      - name: Upload browser traces of failed tests
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 #v7
+        with:
+          name: browser-traces
+          path: integration-tests/test-results
+          if-no-files-found: ignore

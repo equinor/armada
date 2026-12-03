@@ -6,7 +6,6 @@ import requests
 from loguru import logger
 from requests import Response
 
-from robotics_integration_tests.custom_containers.isar import IsarRobot
 from robotics_integration_tests.custom_containers.stream_logging_docker_container import (
     StreamLoggingDockerContainer,
 )
@@ -162,23 +161,9 @@ def call_create_mission(backend_url: str, payload: Dict) -> Dict:
     return response.json()
 
 
-def schedule_mission(backend_url: str, robot_id: str, mission_id: str) -> Dict:
-    try:
-        response: Dict = call_schedule_mission(
-            backend_url=backend_url,
-            robot_id=robot_id,
-            mission_id=mission_id,
-        )
-        return response
-    except Exception as e:
-        logger.exception(f"Failed to schedule mission")
-        raise e
-
-
-def call_schedule_mission(backend_url: str, robot_id: str, mission_id: str) -> Dict:
-    payload: Dict = {
-        "robotId": robot_id,
-    }
+def schedule_mission_over_api(backend_url: str, robot_id: str, mission_id: str) -> Dict:
+    """Schedule a mission where the frontend offers an operator no way to."""
+    payload: Dict = {"robotId": robot_id}
     response: Response = requests.post(
         f"{backend_url}/missions/schedule/{mission_id}",
         json=payload,
@@ -186,6 +171,47 @@ def call_schedule_mission(backend_url: str, robot_id: str, mission_id: str) -> D
     )
     _assert_request_succeeded(response, "Scheduling mission", payload)
     return response.json()
+
+
+def create_dummy_mission(backend_url: str, installation_code: str) -> Dict:
+    """Seed a mission definition for an operator to schedule in the frontend."""
+    return create_mission(
+        backend_url=backend_url,
+        payload=get_dummy_mission_payload_with_installation(installation_code),
+    )
+
+
+def wait_for_mission_run_of_mission(
+    backend_url: str, mission_id: str, timeout: int = 60
+) -> Dict:
+    """Wait for the mission run created when a mission definition is scheduled.
+
+    Scheduling in the frontend hands the test no mission run, so it is looked up
+    by its definition, which is only scheduled once.
+    """
+    deadline: float = time.monotonic() + timeout
+    while True:
+        response: Response = requests.get(
+            f"{backend_url}/missions/runs",
+            params={"MissionId": mission_id},
+            headers=_add_headers(),
+            timeout=30,
+        )
+        response.raise_for_status()
+        mission_runs: List[Dict] = response.json()
+        if mission_runs:
+            assert len(mission_runs) == 1, (
+                f"Mission {mission_id} was scheduled once but has "
+                f"{len(mission_runs)} mission runs"
+            )
+            return mission_runs[0]
+
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                f"No mission run was created for mission {mission_id} within "
+                f"{timeout} seconds of scheduling it"
+            )
+        time.sleep(1)
 
 
 def get_robot_by_name(backend_url: str, name: str) -> Dict:
@@ -554,21 +580,6 @@ def wait_for_robot_status(
     )[robot_name]
 
 
-def schedule_dummy_mission(backend_url: str, robot: IsarRobot) -> Dict:
-    mission_payload: Dict = get_dummy_mission_payload_with_installation(
-        robot.installation_code
-    )
-    mission: Dict = create_mission(backend_url=backend_url, payload=mission_payload)
-    mission_run: Dict = schedule_mission(
-        backend_url=backend_url, robot_id=robot.robot_id, mission_id=mission["id"]
-    )
-    logger.info(
-        f"Scheduled mission {mission['id']} with run id {mission_run['id']} "
-        f"on robot {robot.name}"
-    )
-    return mission_run
-
-
 def wait_for_all_mission_run_statuses(
     backend_url: str,
     mission_run_expectations: Dict[str, str],
@@ -675,65 +686,3 @@ def wait_for_all_robot_statuses(
             time.sleep(1)
 
     return results
-
-
-def _post_robot_command(url: str, description: str) -> None:
-    response: Response = requests.post(url, headers=_add_headers())
-    _assert_request_succeeded(response, description)
-    logger.info(f"{description} succeeded")
-
-
-def pause_mission(backend_url: str, robot_id: str) -> None:
-    _post_robot_command(
-        f"{backend_url}/robots/{robot_id}/pause", f"Pausing mission on robot {robot_id}"
-    )
-
-
-def resume_mission(backend_url: str, robot_id: str) -> None:
-    _post_robot_command(
-        f"{backend_url}/robots/{robot_id}/resume",
-        f"Resuming mission on robot {robot_id}",
-    )
-
-
-def stop_mission(backend_url: str, robot_id: str) -> None:
-    _post_robot_command(
-        f"{backend_url}/robots/{robot_id}/stop",
-        f"Stopping mission on robot {robot_id}",
-    )
-
-
-def set_maintenance_mode(backend_url: str, robot_id: str) -> None:
-    _post_robot_command(
-        f"{backend_url}/robots/set-maintenance-mode/{robot_id}",
-        f"Setting maintenance mode on robot {robot_id}",
-    )
-
-
-def release_maintenance_mode(backend_url: str, robot_id: str) -> None:
-    _post_robot_command(
-        f"{backend_url}/robots/release-maintenance-mode/{robot_id}",
-        f"Releasing robot {robot_id} from maintenance mode",
-    )
-
-
-def send_all_robots_to_lockdown(backend_url: str, installation_code: str) -> None:
-    """Trigger lockdown for a whole installation.
-
-    Flotilla has no per-robot lockdown endpoint: lockdown is an installation-wide
-    emergency action, which is also how an operator invokes it. Robots on the
-    installation each enter lockdown from whatever state they are currently in.
-    """
-    _post_robot_command(
-        f"{backend_url}/emergency-action/{installation_code}"
-        "/abort-current-missions-and-send-all-robots-to-safe-zone",
-        f"Sending all robots on {installation_code} to lockdown",
-    )
-
-
-def clear_emergency_state(backend_url: str, installation_code: str) -> None:
-    """Release a whole installation from lockdown."""
-    _post_robot_command(
-        f"{backend_url}/emergency-action/{installation_code}/clear-emergency-state",
-        f"Clearing emergency state on {installation_code}",
-    )

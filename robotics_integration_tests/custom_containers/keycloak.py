@@ -23,6 +23,10 @@ LIMITED_ROLE_CLIENT = "integration-tests-limited-role"
 LIMITED_ROLE_SECRET = "integration-tests-limited-role-secret"
 
 
+# The single-page application's public client, which users sign in through.
+FRONTEND_CLIENT = "flotilla-frontend-test"
+
+
 class Keycloak:
     """Local OpenID Connect issuer replacing Azure Entra ID for the test run."""
 
@@ -37,15 +41,19 @@ class Keycloak:
         self.alias = alias
 
     @property
-    def internal_url(self) -> str:
-        return f"http://{self.alias}:{self.port}/realms/{REALM}"
+    def issuer_url(self) -> str:
+        """The realm's public URL through the gateway, which services and browsers
+        both use, as they both use the public Entra ID URL when deployed.
+        """
+        return settings.ISSUER_URL
 
     @property
-    def internal_openid_config_url(self) -> str:
-        return f"{self.internal_url}/.well-known/openid-configuration"
+    def openid_config_url(self) -> str:
+        return f"{self.issuer_url}/.well-known/openid-configuration"
 
     @property
     def host_url(self) -> str:
+        """The realm on its mapped port, where the test process mints its tokens."""
         port = self.container.get_exposed_port(self.port)
         return f"http://localhost:{port}/realms/{REALM}"
 
@@ -117,10 +125,14 @@ def create_keycloak_container(
         .with_command("start-dev --import-realm")
         .with_env("KC_BOOTSTRAP_ADMIN_USERNAME", "admin")
         .with_env("KC_BOOTSTRAP_ADMIN_PASSWORD", "admin")
-        # Tokens are minted from the host but validated in-network, so the issuer
-        # must be the in-network name in both cases.
-        .with_env("KC_HOSTNAME", f"http://{alias}:{port}")
+        # The issuer is the public URL whichever way a request arrives: tokens
+        # are minted on the mapped port, by browsers through the gateway and by
+        # Flotilla in-network, and all are validated against the one issuer.
+        .with_env("KC_HOSTNAME", f"https://{settings.LOGIN_HOSTNAME}")
         .with_env("KC_HOSTNAME_BACKCHANNEL_DYNAMIC", "false")
+        # The gateway terminates TLS and forwards plain HTTP.
+        .with_env("KC_HTTP_ENABLED", "true")
+        .with_env("KC_PROXY_HEADERS", "xforwarded")
         .with_volume_mapping(str(_REALM_DIR), "/opt/keycloak/data/import", mode="ro")
     )
 
