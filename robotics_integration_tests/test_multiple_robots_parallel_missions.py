@@ -1,9 +1,6 @@
 from typing import Dict
 
-from loguru import logger
-
 from robotics_integration_tests.armada import Armada
-from robotics_integration_tests.custom_containers.isar import IsarRobot
 from robotics_integration_tests.utilities.authentication_assertions import (
     assert_cannot_interfere_with_running_mission,
 )
@@ -15,9 +12,7 @@ from robotics_integration_tests.utilities.blob_storage import (
     wait_for_all_mission_blobs,
 )
 from robotics_integration_tests.utilities.flotilla_backend_api import (
-    create_mission,
-    get_dummy_mission_payload_with_installation,
-    schedule_mission,
+    schedule_dummy_mission,
     wait_for_all_mission_run_statuses,
     wait_for_all_robot_statuses,
 )
@@ -71,18 +66,8 @@ def test_multiple_robots_with_different_outcomes(
     # Schedule all missions — they execute in parallel on the robots.
     mission_runs: Dict[str, Dict] = {}
     for robot_name in robot_expectations:
-        robot: IsarRobot = armada.robots[robot_name]
-        mission_payload: Dict = get_dummy_mission_payload_with_installation(robot.installation_code)
-        mission: Dict = create_mission(backend_url=backend_url, payload=mission_payload)
-        mission_run: Dict = schedule_mission(
-            backend_url=backend_url,
-            robot_id=robot.robot_id,
-            mission_id=mission["id"],
-        )
-        mission_runs[robot_name] = mission_run
-        logger.info(
-            f"Scheduled mission {mission['id']} with id {mission_run['id']} "
-            f"on robot {robot_name}"
+        mission_runs[robot_name] = schedule_dummy_mission(
+            backend_url, armada.robots[robot_name]
         )
 
     # With four missions in flight. The status assertions below prove the

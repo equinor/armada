@@ -7,6 +7,7 @@ import requests
 from loguru import logger
 from requests import Response
 
+from robotics_integration_tests.custom_containers.isar import IsarRobot
 from robotics_integration_tests.custom_containers.stream_logging_docker_container import (
     StreamLoggingDockerContainer,
 )
@@ -537,6 +538,21 @@ def wait_for_robot_status(
     return wait_for_all_robot_statuses(
         backend_url, {robot_name: expected_status}, timeout=timeout
     )[robot_name]
+
+
+def schedule_dummy_mission(backend_url: str, robot: IsarRobot) -> Dict:
+    mission_payload: Dict = get_dummy_mission_payload_with_installation(
+        robot.installation_code
+    )
+    mission: Dict = create_mission(backend_url=backend_url, payload=mission_payload)
+    mission_run: Dict = schedule_mission(
+        backend_url=backend_url, robot_id=robot.robot_id, mission_id=mission["id"]
+    )
+    logger.info(
+        f"Scheduled mission {mission['id']} with run id {mission_run['id']} "
+        f"on robot {robot.name}"
+    )
+    return mission_run
 
 
 def wait_for_all_mission_run_statuses(
