@@ -679,3 +679,10 @@ def resume_mission(backend_url: str, robot_id: str) -> None:
         f"{backend_url}/robots/{robot_id}/resume",
         f"Resuming mission on robot {robot_id}",
     )
+
+
+def stop_mission(backend_url: str, robot_id: str) -> None:
+    _post_robot_command(
+        f"{backend_url}/robots/{robot_id}/stop",
+        f"Stopping mission on robot {robot_id}",
+    )
