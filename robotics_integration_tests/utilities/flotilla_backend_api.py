@@ -487,39 +487,9 @@ def wait_for_inspection_area_to_be_updated_on_robot(
 def wait_for_mission_run_status(
     backend_url: str, mission_run_id: str, expected_status: str, timeout: int = 60
 ) -> Dict:
-    start_time: datetime = datetime.now()
-    while True:
-        if datetime.now() - start_time > timedelta(seconds=timeout):
-            raise RuntimeError(
-                f"Mission run '{mission_run_id}' did not reach status '{expected_status}' within the given timeout "
-                f"{timeout} seconds"
-            )
-
-        try:
-            mission_run: Dict = get_mission_run_by_id(
-                backend_url=backend_url, mission_run_id=mission_run_id
-            )
-        except Exception:
-            logger.warning(
-                f"Failed to retrieve mission run with ID {mission_run_id}, most likely because it has not been written "
-                f"to the database yet, will retry..."
-            )
-            time.sleep(1)
-            continue
-
-        current_status: str = mission_run.get("status")
-        if current_status == expected_status:
-            logger.info(
-                f"Mission run with ID '{mission_run_id}' has reached expected status '{expected_status}'"
-            )
-            return mission_run
-        else:
-            logger.info(
-                f"Mission run with ID '{mission_run_id}' is in status '{current_status}', "
-                f"waiting for status '{expected_status}'"
-            )
-            time.sleep(1)
-            continue
+    return wait_for_all_mission_run_statuses(
+        backend_url, {mission_run_id: expected_status}, timeout=timeout
+    )[mission_run_id]
 
 
 def wait_for_second_task_status_of_mission_run(
@@ -564,34 +534,9 @@ def wait_for_second_task_status_of_mission_run(
 def wait_for_robot_status(
     backend_url: str, robot_name: str, expected_status: str, timeout: int = 60
 ) -> Dict:
-    start_time: datetime = datetime.now()
-    while True:
-        if datetime.now() - start_time > timedelta(seconds=timeout):
-            raise RuntimeError(
-                f"Robot '{robot_name}' did not reach status '{expected_status}' within the given timeout {timeout} seconds"
-            )
-
-        try:
-            robot: Dict = get_robot_by_name(backend_url=backend_url, name=robot_name)
-        except Exception:
-            logger.warning(
-                f"Failed to retrieve robot with name {robot_name}, will retry until timeout..."
-            )
-            time.sleep(1)
-            continue
-
-        current_status: str = robot.get("status")
-        if current_status == expected_status:
-            logger.info(
-                f"Robot with name '{robot_name}' has reached expected status '{expected_status}'"
-            )
-            return robot
-        else:
-            logger.info(
-                f"Robot with name '{robot_name}' is in status '{current_status}', waiting for status '{expected_status}'"
-            )
-            time.sleep(1)
-            continue
+    return wait_for_all_robot_statuses(
+        backend_url, {robot_name: expected_status}, timeout=timeout
+    )[robot_name]
 
 
 def wait_for_all_mission_run_statuses(
