@@ -686,3 +686,17 @@ def stop_mission(backend_url: str, robot_id: str) -> None:
         f"{backend_url}/robots/{robot_id}/stop",
         f"Stopping mission on robot {robot_id}",
     )
+
+
+def set_maintenance_mode(backend_url: str, robot_id: str) -> None:
+    _post_robot_command(
+        f"{backend_url}/robots/set-maintenance-mode/{robot_id}",
+        f"Setting maintenance mode on robot {robot_id}",
+    )
+
+
+def release_maintenance_mode(backend_url: str, robot_id: str) -> None:
+    _post_robot_command(
+        f"{backend_url}/robots/release-maintenance-mode/{robot_id}",
+        f"Releasing robot {robot_id} from maintenance mode",
+    )
