@@ -47,6 +47,8 @@ def create_flotilla_frontend_container(
         # Required by the frontend, unused once an authority is given.
         .with_env("VITE_AD_TENANT_ID", "robotics-local-tenant")
         .with_env("VITE_AUTH_AUTHORITY", settings.ISSUER_URL)
+        # The frontend only accepts an authority in Local and IntegrationTest.
+        .with_env("VITE_ENVIRONMENT", settings.ASPNETCORE_ENVIRONMENT)
     )
 
     return container
