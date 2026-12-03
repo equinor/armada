@@ -700,3 +700,25 @@ def release_maintenance_mode(backend_url: str, robot_id: str) -> None:
         f"{backend_url}/robots/release-maintenance-mode/{robot_id}",
         f"Releasing robot {robot_id} from maintenance mode",
     )
+
+
+def send_all_robots_to_lockdown(backend_url: str, installation_code: str) -> None:
+    """Trigger lockdown for a whole installation.
+
+    Flotilla has no per-robot lockdown endpoint: lockdown is an installation-wide
+    emergency action, which is also how an operator invokes it. Robots on the
+    installation each enter lockdown from whatever state they are currently in.
+    """
+    _post_robot_command(
+        f"{backend_url}/emergency-action/{installation_code}"
+        "/abort-current-missions-and-send-all-robots-to-safe-zone",
+        f"Sending all robots on {installation_code} to lockdown",
+    )
+
+
+def clear_emergency_state(backend_url: str, installation_code: str) -> None:
+    """Release a whole installation from lockdown."""
+    _post_robot_command(
+        f"{backend_url}/emergency-action/{installation_code}/clear-emergency-state",
+        f"Clearing emergency state on {installation_code}",
+    )
