@@ -88,7 +88,8 @@ from robotics_integration_tests.utilities.database_template import (
     build_database_template,
 )
 from robotics_integration_tests.utilities.flotilla_backend_api import (
-    setup_robot_in_flotilla,
+    register_robot_in_flotilla,
+    wait_for_all_robot_statuses,
     wait_for_backend_to_be_responsive,
     populate_database_with_minimum_models,
     wait_for_database_to_be_populated,
@@ -542,7 +543,7 @@ def _start_robot_roster(
             container=container, port=settings.ISAR_ROBOT_PORT
         )
 
-        robot_id, installation_code = setup_robot_in_flotilla(
+        robot_id, installation_code = register_robot_in_flotilla(
             backend_url=backend_url,
             robot_container=container,
         )
@@ -556,6 +557,14 @@ def _start_robot_roster(
             installation_code=installation_code,
         )
 
+    # Waited for together, so that the robots boot side by side. The timeout is
+    # generous because every test in a parallel run boots its robots at the
+    # same time, which has taken a robot close to a minute instead of ten seconds.
+    wait_for_all_robot_statuses(
+        backend_url,
+        {robot_config.name: "Home" for robot_config in roster},
+        timeout=180,
+    )
     _assert_robots_require_authentication(armada)
     armada.log_startup_info()
     return armada
