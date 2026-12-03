@@ -1,4 +1,3 @@
-import json
 import time
 from datetime import datetime, timedelta
 from typing import Dict, List, Tuple
@@ -404,36 +403,52 @@ def wait_for_database_to_be_populated(backend_url: str, timeout: int = 60) -> No
             return
 
 
-def register_robot_in_flotilla(
+def wait_for_robot_to_be_registered(
+    backend_url: str, isar_id: str, timeout: int = 180
+) -> Dict:
+    """Wait for Flotilla to register the robot that ISAR announces over MQTT.
+
+    ISAR repeats its robot information every 30 seconds, so the default timeout
+    leaves room for several announcements.
+    """
+    deadline: float = time.monotonic() + timeout
+    while True:
+        try:
+            response: Response = requests.get(
+                f"{backend_url}/robots", headers=_add_headers(), timeout=30
+            )
+            response.raise_for_status()
+            for robot in response.json():
+                if robot.get("isarId") == isar_id:
+                    logger.info(
+                        f"Robot '{robot.get('name')}' with ISAR ID {isar_id} is registered"
+                    )
+                    return robot
+        except requests.RequestException as e:
+            logger.warning(f"Failed to list robots, will retry... Exception: {e}")
+
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                f"No robot with ISAR ID {isar_id} was registered in Flotilla within "
+                f"{timeout} seconds. Flotilla registers a robot when ISAR announces "
+                f"itself on the robot info MQTT topic."
+            )
+        time.sleep(1)
+
+
+def find_registered_robot_in_flotilla(
     backend_url: str, robot_container: StreamLoggingDockerContainer
 ) -> Tuple[str, str]:
-    """Register with the test administrator before assigning an inspection area.
+    """Find the robot Flotilla registered over MQTT and assign its inspection area.
 
     Does not wait for the robot to come online, so that the robots of a test
     can boot side by side.
     """
     env = robot_container.env
     installation_code_for_robot: str = env["ISAR_PLANT_SHORT_NAME"]
-    response: Response = requests.post(
-        f"{backend_url}/robots",
-        json={
-            "name": env["ISAR_ROBOT_NAME"],
-            "isarId": env["ISAR_ISAR_ID"],
-            "robotType": env["ROBOT_MODEL"],
-            "serialNumber": env["ISAR_SERIAL_NUMBER"],
-            "currentInstallationCode": installation_code_for_robot,
-            "documentation": json.loads(env["ISAR_DOCUMENTATION"]),
-            # Flotilla connects from inside Docker, not via the host's mapped port.
-            "host": env["ISAR_API_HOST_VIEWED_EXTERNALLY"],
-            "port": int(env["ISAR_API_PORT"]),
-            "robotCapabilities": json.loads(env["CAPABILITIES"]),
-            "status": "Offline",
-        },
-        headers=_add_headers(),
-        timeout=30,
-    )
-    response.raise_for_status()
-    robot_id: str = response.json()["id"]
+    robot_id: str = wait_for_robot_to_be_registered(
+        backend_url=backend_url, isar_id=env["ISAR_ISAR_ID"]
+    )["id"]
 
     inspection_area_id: str = get_inspection_area_id_for_installation(
         backend_url=backend_url,
