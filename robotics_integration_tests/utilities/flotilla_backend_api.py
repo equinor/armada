@@ -33,6 +33,34 @@ def _add_headers() -> Dict[str, str]:
     return headers
 
 
+def _assert_request_succeeded(
+    response: Response, description: str, payload: Dict | None = None
+) -> None:
+    """Fail with the problem details Flotilla answered with.
+
+    Flotilla puts the reason in a ProblemDetails body, so surfacing it is the
+    difference between a debuggable failure and a bare status code.
+    """
+    if response.ok:
+        return
+
+    try:
+        problem = response.json()
+    except Exception:
+        problem = None
+    request_payload: str = (
+        f"Request payload:\n{payload}\n" if payload is not None else ""
+    )
+    raise AssertionError(
+        f"{description} failed: {response.request.method} {response.url} "
+        f"returned {response.status_code}\n"
+        f"{request_payload}"
+        f"Response headers: {dict(response.headers)}\n"
+        f"Response body:\n{response.text}\n"
+        f"Parsed JSON (if any):\n{problem}"
+    )
+
+
 def _list_database_entries(backend_url: str, request_path: str) -> List[Dict]:
     logger.info(f"Listing database entries for path: {backend_url}/{request_path}")
     response: Response = requests.get(
@@ -125,26 +153,12 @@ def create_mission(backend_url: str, payload: Dict) -> Dict:
 
 
 def call_create_mission(backend_url: str, payload: Dict) -> Dict:
-    url: str = f"{backend_url}/missions/definitions"
     response: Response = requests.post(
-        url,
+        f"{backend_url}/missions/definitions",
         json=payload,
         headers=_add_headers(),
     )
-    if not response.ok:
-        body = response.text
-        try:
-            problem = response.json()
-        except Exception:
-            problem = None
-        raise AssertionError(
-            f"POST {url} returned {response.status_code}\n"
-            f"Request payload:\n{payload}\n"
-            f"Response headers: {dict(response.headers)}\n"
-            f"Response body:\n{body}\n"
-            f"Parsed JSON (if any):\n{problem}"
-        )
-    response.raise_for_status()
+    _assert_request_succeeded(response, "Creating mission", payload)
     return response.json()
 
 
@@ -165,26 +179,12 @@ def call_schedule_mission(backend_url: str, robot_id: str, mission_id: str) -> D
     payload: Dict = {
         "robotId": robot_id,
     }
-    url: str = f"{backend_url}/missions/schedule/{mission_id}"
     response: Response = requests.post(
-        url,
+        f"{backend_url}/missions/schedule/{mission_id}",
         json=payload,
         headers=_add_headers(),
     )
-    if not response.ok:
-        body = response.text
-        try:
-            problem = response.json()
-        except Exception:
-            problem = None
-        raise AssertionError(
-            f"POST {url} returned {response.status_code}\n"
-            f"Request payload:\n{payload}\n"
-            f"Response headers: {dict(response.headers)}\n"
-            f"Response body:\n{body}\n"
-            f"Parsed JSON (if any):\n{problem}"
-        )
-    response.raise_for_status()
+    _assert_request_succeeded(response, "Scheduling mission", payload)
     return response.json()
 
 
@@ -702,43 +702,20 @@ def wait_for_all_robot_statuses(
     return results
 
 
+def _post_robot_command(url: str, description: str) -> None:
+    response: Response = requests.post(url, headers=_add_headers())
+    _assert_request_succeeded(response, description)
+    logger.info(f"{description} succeeded")
+
+
 def pause_mission(backend_url: str, robot_id: str) -> None:
-    url: str = f"{backend_url}/robots/{robot_id}/pause"
-    response: Response = requests.post(
-        url,
-        headers=_add_headers(),
+    _post_robot_command(
+        f"{backend_url}/robots/{robot_id}/pause", f"Pausing mission on robot {robot_id}"
     )
-    if not response.ok:
-        body = response.text
-        try:
-            problem = response.json()
-        except Exception:
-            problem = None
-        raise AssertionError(
-            f"POST {url} returned {response.status_code}\n"
-            f"Response headers: {dict(response.headers)}\n"
-            f"Response body:\n{body}\n"
-            f"Parsed JSON (if any):\n{problem}"
-        )
-    response.raise_for_status()
 
 
 def resume_mission(backend_url: str, robot_id: str) -> None:
-    url = str(f"{backend_url}/robots/{robot_id}/resume")
-    response: Response = requests.post(
-        url,
-        headers=_add_headers(),
+    _post_robot_command(
+        f"{backend_url}/robots/{robot_id}/resume",
+        f"Resuming mission on robot {robot_id}",
     )
-    if not response.ok:
-        body = response.text
-        try:
-            problem = response.json()
-        except Exception:
-            problem = None
-        raise AssertionError(
-            f"POST {url} returned {response.status_code}\n"
-            f"Response headers: {dict(response.headers)}\n"
-            f"Response body:\n{body}\n"
-            f"Parsed JSON (if any):\n{problem}"
-        )
-    response.raise_for_status()
