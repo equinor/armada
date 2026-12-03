@@ -6,6 +6,7 @@ The integration tests shall replicate normal operation and error situations that
 
 The following components are currently included in the integration tests:
 
+- [Flotilla Frontend](https://github.com/equinor/flotilla/tree/main/frontend) (React), operated in a real browser
 - [Flotilla Backend](https://github.com/equinor/flotilla/tree/main/backend) (C#)
 - [Flotilla Broker](https://github.com/equinor/flotilla/tree/main/broker) (mosquitto mqtt broker)
 - PostgreSQL database
@@ -13,6 +14,71 @@ The following components are currently included in the integration tests:
 - [ISAR Robot](https://github.com/equinor/isar-robot) (your friendly neighbourhood mocked robot which provides the answers you need)
 - [SARA](https://github.com/equinor/sara) (storage and analysis of robot acquired data)
 - A local Keycloak realm (see [Authentication](#authentication))
+- A gateway, the one entry point for browsers (see [The operator and the gateway](#the-operator-and-the-gateway))
+
+## The operator and the gateway
+What an operator does in a test, they do in the Flotilla frontend: scheduling a mission,
+pausing, resuming and stopping it, maintenance mode, and sending the robots of a plant to
+dock. A [Playwright](https://playwright.dev/python/) browser on the test host is signed in as
+a user of the realm and clicks the same controls a person would.
+
+The topology follows the deployed environments, as described by the Gateway API routes in
+[robotics-infrastructure](https://github.com/equinor/robotics-infrastructure):
+
+```
+ test host                              Docker network of one test
+ ┌──────────────────────┐   443   ┌─────────────────────────────────────────────┐
+ │ Chromium             │────────▶│ gateway (Envoy, TLS)                        │
+ │  one context per user│         │  flotilla.armada.test/      → frontend:3001 │
+ └──────────────────────┘         │  flotilla.armada.test/api/* → backend:8000  │
+                                  │  sara.armada.test/          → sara:8100     │
+                                  │  login.armada.test/         → keycloak:8080 │
+                                  │                                             │
+                                  │ backend, sara, isar ─https─▶ login.armada.test
+                                  └─────────────────────────────────────────────┘
+```
+
+- **The gateway** is Envoy, which is what Istio's gateway is, with the deployed routes written
+  out statically: the frontend at the root of the Flotilla hostname, the backend under `/api`
+  with the prefix stripped, and SARA on a hostname of its own. It
+  terminates TLS with a certificate from an authority generated for the test.
+- **The frontend** is the deployed nginx image, given the `VITE_*` variables of the deployed
+  frontend patch with the gateway's hostnames in them.
+- **Users are outside the Docker network**, as they are outside the cluster. Chromium is told
+  to resolve the three hostnames to the gateway's mapped port, in place of public DNS, and to
+  accept the gateway's certificate by its public key, in place of a publicly trusted one. A
+  browser context is one person: tests with several users give each a context of their own.
+- **Keycloak is behind the gateway too**, where Entra ID is a public service. Browsers and
+  services use the one issuer URL, `https://login.armada.test/realms/robotics`, and the
+  services trust the test's authority through `SSL_CERT_FILE`.
+
+Two things differ from the deployed environments on purpose. The test process itself still
+talks to each service on its mapped port, for seeding data, minting tokens and asserting on
+what the backend recorded; only the browser and the unauthorised probes are held to the
+gateway. And ISAR is not routed through the gateway, as it is not when deployed.
+
+Not everything is a click. The frontend has no page for creating a plant or a mission
+definition, so those are seeded over the API. It does not offer a robot whose return home is
+paused when scheduling a mission, so that one mission is scheduled over the API. And it only
+pushes live updates to users who may operate a plant, so a user with read access reloads the
+page to see a change.
+
+### Page objects and selectors
+`robotics_integration_tests/ui/flotilla.py` holds what a user can do. Every action is checked
+against the request the frontend sent for it, because the frontend shows a refused request as
+a banner at most. Elements are found by `data-testid`, never by text, which is translated; the
+robot and mission status elements carry their status in `data-status`.
+
+### When a browser test fails
+Run with a trace, which records every step with a snapshot of the page:
+
+```bash
+uv run pytest -s --tracing retain-on-failure robotics_integration_tests/test_operator_stops_mission.py
+uv run playwright show-trace test-results/<test>/trace.zip
+```
+
+`--headed` shows the browser while the test runs. CI uploads the traces of failed tests as the
+`browser-traces` artifact.
 
 ## Authentication
 The tests run with authentication **enabled and genuinely exercised**, but without Microsoft
@@ -24,7 +90,11 @@ and the test process mints its own from the same issuer.
 
 No app registrations, tenant or client secrets are needed. The fixtures assert that each service
 rejects unauthenticated callers before any test runs, and the mission tests attempt unauthorised
-interference mid-flight and then assert the mission completed unaffected.
+interference mid-flight and then assert the mission completed unaffected. The interference is
+attempted both ways: in the frontend, by a signed-in user without the role to operate the
+plant, and straight at the API through the gateway, without a token, with a token for another
+service, with too low a role, and with that user's own token taken out of the browser. ISAR is
+probed on its own port, as by a caller already inside the cluster.
 
 Robots register themselves, as they do in the deployed environments: once the installation
 has been seeded, each ISAR instance announces itself over MQTT and Flotilla creates the robot
@@ -57,6 +127,29 @@ that holds it:
 | `integration-tests-limited-role` | `Role.ReadOnly.HUA` only — recognised, but insufficient |
 | `integration-tests-no-role` | none |
 | `flotilla-test` | used by Flotilla for its downstream ISAR/SARA calls |
+
+The frontend signs users in through the public client `flotilla-frontend-test`, with the
+authorization code flow and PKCE. The people are users of the realm, each with the username as
+password:
+
+| User | Roles |
+| --- | --- |
+| `operator-hua` | `Role.User.HUA` — operates the robots on Huldra |
+| `operator-kaa` | `Role.User.KAA` — operates the robots on Kårstø, and sees nothing of Huldra |
+| `readonly-hua` | `Role.ReadOnly.HUA` — sees Huldra, but may not operate its robots |
+| `dev` | every role, for running the services locally |
+
+Three things in the realm exist for MSAL, which the frontend signs in with:
+
+- `flotilla-api` and `sara-api` are *default* scopes of the frontend's client. Entra lets a
+  session ask for a token for a second API later; Keycloak only narrows a session's scopes on
+  refresh, never widens them. A user's token therefore carries both audiences, as an array.
+  That is the one exception to the rule above, and is harmless: the frontend calls Flotilla
+  and SARA, which accept an array, and never ISAR, which does not.
+- MSAL asks for `offline_access` on every login, which Keycloak only grants to a user holding
+  the `offline_access` role. The users hold it for that reason alone.
+- `profile` and `email` are declared in the realm file, because importing a realm that lists
+  its own client scopes leaves out Keycloak's built-in ones.
 
 Three protocol mappers exist only to satisfy `fastapi-azure-auth`'s Entra-shaped token model,
 which ISAR uses: a hardcoded `ver`, a hardcoded `nbf` (Keycloak emits none, the library requires
@@ -141,6 +234,7 @@ another repository can still swap a different service's image mid-run.
 Clone the repository and install dependencies with [uv](https://docs.astral.sh/uv/):
 ```bash
 uv sync
+uv run playwright install chromium
 ```
 
 The suite needs no secrets and no `.env`. Authentication runs against a local Keycloak realm and
@@ -188,7 +282,8 @@ uv run pytest -s -n auto --ignore=robotics_integration_tests/unit robotics_integ
 
 ### Running against locally built images
 
-By default the tests pull `ghcr.io/equinor/{flotilla-backend,flotilla-broker,sara,isar-robot}`. A change that
+By default the tests pull
+`ghcr.io/equinor/{flotilla-backend,flotilla-frontend,flotilla-broker,sara,isar-robot}`. A change that
 spans armada *and* one of those services therefore cannot be verified until the service change
 is merged and an image published — even though the armada side is what proves the service side
 works.
@@ -220,4 +315,8 @@ Two things worth knowing:
 - `isar-robot`'s `uv.lock` pins `isar` from PyPI, so the locally built `isar` wheel is installed
   over the released one.
 
-The mosquitto broker and Keycloak are always the published images.
+The gateway and Keycloak are always the published images.
+
+The frontend image must take its authority from `VITE_AUTH_AUTHORITY`, or it would sign in at
+Entra ID whatever it is given. The fixture checks this and fails with that message rather than
+letting every test time out at a Microsoft login page.

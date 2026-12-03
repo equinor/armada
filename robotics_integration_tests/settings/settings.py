@@ -13,6 +13,21 @@ class Settings(BaseSettings):
     KEYCLOAK_PORT: int = Field(default=8080)
     KEYCLOAK_REALM: str = Field(default="robotics")
 
+    # The gateway is the only entry point for browsers, as the ingress gateway is
+    # in the deployed environments. The hostnames resolve to it both inside the
+    # Docker network and, through resolver rules, in the browser. `.test` is
+    # reserved for testing and never resolves publicly.
+    GATEWAY_IMAGE: str = Field(default="envoyproxy/envoy:v1.36-latest")
+    FLOTILLA_HOSTNAME: str = Field(default="flotilla.armada.test")
+    SARA_HOSTNAME: str = Field(default="sara.armada.test")
+    LOGIN_HOSTNAME: str = Field(default="login.armada.test")
+
+    @computed_field
+    @property
+    def ISSUER_URL(self) -> str:
+        """The realm's public URL, and the `iss` of every token."""
+        return f"https://{self.LOGIN_HOSTNAME}/realms/{self.KEYCLOAK_REALM}"
+
     # The test clients live in custom_containers/keycloak.py, not here: an
     # INTEGRATION_TESTS_CLIENT_SECRET setting would be silently overridden by the
     # stale Entra value of that name still sitting in .env files and repo secrets.
@@ -46,6 +61,14 @@ class Settings(BaseSettings):
         default="ghcr.io/equinor/flotilla-backend:latest"
     )
     FLOTILLA_BACKEND_PORT: int = Field(default=8000)
+
+    # Flotilla Frontend environment
+    FLOTILLA_FRONTEND_NAME: str = Field(default="flotilla_frontend")
+    FLOTILLA_FRONTEND_ALIAS: str = Field(default="flotilla_frontend")
+    FLOTILLA_FRONTEND_IMAGE: str = Field(
+        default="ghcr.io/equinor/flotilla-frontend:latest"
+    )
+    FLOTILLA_FRONTEND_PORT: int = Field(default=3001)
 
     # MQTT Broker environment
     # Credentials are generated per run; see utilities/mqtt_credentials.py. The

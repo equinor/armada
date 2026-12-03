@@ -1,5 +1,10 @@
+from pathlib import Path
+
 from docker.models.networks import Network
 
+from robotics_integration_tests.custom_containers.gateway import (
+    trust_gateway_certificate,
+)
 from robotics_integration_tests.custom_containers.keycloak import Keycloak
 from robotics_integration_tests.custom_containers.stream_logging_docker_container import (
     StreamLoggingDockerContainer,
@@ -27,6 +32,7 @@ class Sara:
 def create_sara_container(
     network: Network,
     keycloak: Keycloak,
+    ca_certificate_file: Path,
     database_connection_string: str,
     raw_storage_connection_string: str,
     mqtt_credentials: MqttCredentials,
@@ -49,8 +55,10 @@ def create_sara_container(
         .with_env("Mqtt__Username", "sara")
         .with_env("ASPNETCORE_ENVIRONMENT", settings.ASPNETCORE_ENVIRONMENT)
         .with_env("Authentication__Provider", "Oidc")
-        .with_env("AzureAd__Authority", keycloak.internal_url)
+        .with_env("AzureAd__Authority", keycloak.issuer_url)
         .with_env("AzureAd__ClientId", settings.SARA_AUDIENCE)
+        # The frontend's origin, as the deployed appsettings list theirs.
+        .with_env("AllowedOrigins__0", f"https://{settings.FLOTILLA_HOSTNAME}")
         .with_env("KeyVault__UseKeyVault", "false")
         .with_env("Database__postgresConnectionString", database_connection_string)
         .with_env("Storage__RawStorageAccount", settings.AZURITE_ACCOUNT)
@@ -62,4 +70,4 @@ def create_sara_container(
         )
     )
 
-    return container
+    return trust_gateway_certificate(container, ca_certificate_file)
