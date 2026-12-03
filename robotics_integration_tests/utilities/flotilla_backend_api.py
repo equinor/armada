@@ -35,7 +35,6 @@ def _add_headers() -> Dict[str, str]:
 
 def _list_database_entries(backend_url: str, request_path: str) -> List[Dict]:
     logger.info(f"Listing database entries for path: {backend_url}/{request_path}")
-    headeers = _add_headers()
     response: Response = requests.get(
         f"{backend_url}/{request_path}", headers=_add_headers()
     )
@@ -547,15 +546,15 @@ def wait_for_second_task_status_of_mission_run(
             continue
 
         tasks: List = mission_run.get("tasks")
-        first_task_status: str = tasks[1].get("status")
-        if first_task_status == expected_status:
+        second_task_status: str = tasks[1].get("status")
+        if second_task_status == expected_status:
             logger.info(
                 f"Second task in mission with ID '{mission_run_id}' has reached expected status '{expected_status}'"
             )
             return tasks[1]
         else:
             logger.info(
-                f"Second task in mission run with ID '{mission_run_id}' is in status '{first_task_status}', "
+                f"Second task in mission run with ID '{mission_run_id}' is in status '{second_task_status}', "
                 f"waiting for status '{expected_status}'"
             )
             time.sleep(1)
