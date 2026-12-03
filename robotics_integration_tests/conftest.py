@@ -88,7 +88,7 @@ from robotics_integration_tests.utilities.database_template import (
     build_database_template,
 )
 from robotics_integration_tests.utilities.flotilla_backend_api import (
-    register_robot_in_flotilla,
+    find_registered_robot_in_flotilla,
     wait_for_all_robot_statuses,
     wait_for_backend_to_be_responsive,
     populate_database_with_minimum_models,
@@ -519,10 +519,15 @@ def _assert_no_robot_name_contains_another(roster: List[RobotConfig]) -> None:
 def _start_robot_roster(
     armada: Armada, roster: List[RobotConfig], stack: ExitStack
 ) -> Armada:
-    """Start one ISAR container per robot config and register each with Flotilla."""
+    """Start one ISAR container per robot config and find each one in Flotilla.
+
+    Flotilla registers a robot when ISAR announces itself over MQTT, as it does
+    in the deployed environments.
+    """
     _assert_no_robot_name_contains_another(roster)
     blob_conn_data, blob_conn_metadata = _blob_connection_strings(armada)
     backend_url: str = armada.flotilla_backend.backend_url
+    containers: List[StreamLoggingDockerContainer] = []
 
     for robot_config in roster:
         container = stack.enter_context(
@@ -542,8 +547,12 @@ def _start_robot_roster(
         wait_for_port_mapping_to_be_available(
             container=container, port=settings.ISAR_ROBOT_PORT
         )
+        containers.append(container)
 
-        robot_id, installation_code = register_robot_in_flotilla(
+    # Every robot is started before the first is looked up, so that they
+    # announce themselves side by side.
+    for robot_config, container in zip(roster, containers, strict=True):
+        robot_id, installation_code = find_registered_robot_in_flotilla(
             backend_url=backend_url,
             robot_container=container,
         )
