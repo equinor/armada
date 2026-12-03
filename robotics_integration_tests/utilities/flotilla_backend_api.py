@@ -404,10 +404,14 @@ def wait_for_database_to_be_populated(backend_url: str, timeout: int = 60) -> No
             return
 
 
-def setup_robot_in_flotilla(
+def register_robot_in_flotilla(
     backend_url: str, robot_container: StreamLoggingDockerContainer
 ) -> Tuple[str, str]:
-    """Register with the test administrator before assigning an inspection area."""
+    """Register with the test administrator before assigning an inspection area.
+
+    Does not wait for the robot to come online, so that the robots of a test
+    can boot side by side.
+    """
     env = robot_container.env
     installation_code_for_robot: str = env["ISAR_PLANT_SHORT_NAME"]
     response: Response = requests.post(
@@ -443,11 +447,6 @@ def setup_robot_in_flotilla(
     )
     wait_for_inspection_area_to_be_updated_on_robot(
         backend_url=backend_url, robot_id=robot_id
-    )
-    wait_for_robot_status(
-        backend_url=backend_url,
-        robot_name=env["ISAR_ROBOT_NAME"],
-        expected_status="Home",
     )
     return robot_id, installation_code_for_robot
 
