@@ -318,5 +318,6 @@ Two things worth knowing:
 The gateway and Keycloak are always the published images.
 
 The frontend image must take its authority from `VITE_AUTH_AUTHORITY`, or it would sign in at
-Entra ID whatever it is given. The fixture checks this and fails with that message rather than
+Entra ID whatever it is given. It only does so when `VITE_ENVIRONMENT` is `Local` or
+`IntegrationTest`, which the fixture sets to the same value as `ASPNETCORE_ENVIRONMENT`. The fixture checks this and fails with that message rather than
 letting every test time out at a Microsoft login page.
