@@ -212,3 +212,6 @@ __marimo__/
 # VS Code
 .vscode/
 AGENTS.md
+
+# Playwright traces and screenshots of failed tests
+test-results/

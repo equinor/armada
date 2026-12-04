@@ -8,6 +8,10 @@ from robotics_integration_tests.custom_containers.azurite import ArmadaStorage
 from robotics_integration_tests.custom_containers.flotilla_backend import (
     FlotillaBackend,
 )
+from robotics_integration_tests.custom_containers.flotilla_frontend import (
+    FlotillaFrontend,
+)
+from robotics_integration_tests.custom_containers.gateway import Gateway
 from robotics_integration_tests.custom_containers.isar import IsarRobot
 from robotics_integration_tests.custom_containers.mosquitto import FlotillaBroker
 from robotics_integration_tests.custom_containers.keycloak import Keycloak
@@ -25,6 +29,8 @@ class Armada:
     def __init__(self) -> None:
         self.network: Network | None = None
         self.keycloak: Keycloak | None = None
+        self.gateway: Gateway | None = None
+        self.flotilla_frontend: FlotillaFrontend | None = None
         self.test_id: str = ""
         self.flotilla_database: FlotillaDatabase | None = None
         self.flotilla_broker: FlotillaBroker | None = None
@@ -41,6 +47,7 @@ class Armada:
         logger.info(
             f"Broker exposed port is {self.flotilla_broker.broker.get_exposed_port(1883)}"
         )
+        logger.info(f"Gateway exposed port is {self.gateway.host_port}")
         logger.info(
             f"Backend exposed port is {self.flotilla_backend.container.get_exposed_port(8000)}"
         )
