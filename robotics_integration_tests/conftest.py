@@ -21,7 +21,7 @@ os.environ.setdefault("TESTCONTAINERS_RYUK_DISABLED", "true")
 import pytest
 import requests
 from loguru import logger
-from playwright.sync_api import Browser, BrowserContext
+from playwright.sync_api import Browser, BrowserContext, BrowserType
 from testcontainers.core.container import DockerContainer
 from testcontainers.core.network import Network
 
@@ -33,6 +33,10 @@ from robotics_integration_tests.custom_containers.azurite import (
     wait_for_azurite_blob_service,
     ArmadaStorage,
     AzuriteStorageContainer,
+)
+from robotics_integration_tests.custom_containers.browser import (
+    SERVER_PORT,
+    create_browser_container,
 )
 from robotics_integration_tests.custom_containers.flotilla_backend import (
     create_flotilla_backend_container,
@@ -84,7 +88,6 @@ from robotics_integration_tests.custom_containers.stream_logging_docker_containe
     StreamLoggingDockerContainer,
 )
 from robotics_integration_tests.settings.settings import settings
-from robotics_integration_tests.ui.browser import chromium_arguments
 from robotics_integration_tests.ui.flotilla import FlotillaUser
 from robotics_integration_tests.ui.users import User
 from robotics_integration_tests.utilities.certificates import CertificateAuthority
@@ -195,6 +198,13 @@ def network():
 
 
 @pytest.fixture
+def internet():
+    """Where the users are: a network the gateway is on and no service is."""
+    with Network() as internet:
+        yield internet
+
+
+@pytest.fixture
 def keycloak(network: Network, test_id: str):
     """Local OpenID Connect issuer standing in for Azure Entra ID.
 
@@ -238,6 +248,7 @@ def ca_certificate_file(
 @pytest.fixture
 def gateway(
     network: Network,
+    internet: Network,
     keycloak: Keycloak,
     certificate_authority: CertificateAuthority,
     ca_certificate_file: Path,
@@ -246,7 +257,8 @@ def gateway(
 ):
     """The one way in for browsers, and the services' way to the identity provider.
 
-    Started before the services, which validate their first token through it.
+    Started before the services, which validate their first token through it. It
+    answers to its public hostnames on both networks.
     """
     container, gateway = create_gateway_container(
         network=network,
@@ -256,6 +268,9 @@ def gateway(
         test_id=test_id,
     )
     with container:
+        internet.connect(
+            container.get_wrapped_container().id, network_aliases=gateway.hostnames
+        )
         wait_for_port_mapping_to_be_available(container=container, port=HTTPS_PORT)
         gateway.wait_until_ready()
         yield gateway
@@ -687,16 +702,37 @@ def armada_with_robot_roster(armada_without_robots: Armada):
 
 @pytest.fixture
 def browser(
-    launch_browser: Callable[..., Browser], gateway: Gateway
+    browser_type: BrowserType,
+    browser_type_launch_args: Dict,
+    internet: Network,
+    gateway: Gateway,
+    tmp_path: Path,
+    test_id: str,
 ) -> Generator[Browser, None, None]:
-    """A browser outside the Docker network, reaching the stack as a user does.
+    """A browser in a container outside the stack's network, as a user's machine is.
 
-    Replaces pytest-playwright's session-wide browser: the gateway's port differs
-    per test, and the browser is told of it when launched.
+    Replaces pytest-playwright's browser on the host: this one resolves the public
+    hostnames to the gateway and can reach nothing else of the stack.
     """
-    browser: Browser = launch_browser(args=chromium_arguments(gateway))
-    yield browser
-    browser.close()
+    if browser_type_launch_args.get("headless") is False:
+        raise pytest.UsageError(
+            "--headed is not available: the browser runs in a container without a "
+            "display. Use --tracing, --screenshot or --video instead."
+        )
+
+    container, user_browser = create_browser_container(
+        network=internet,
+        gateway=gateway,
+        configuration_directory=tmp_path / "browser",
+        test_id=test_id,
+    )
+    with container:
+        wait_for_port_mapping_to_be_available(container=container, port=SERVER_PORT)
+        browser: Browser = user_browser.connect(
+            browser_type, slow_mo=browser_type_launch_args.get("slow_mo")
+        )
+        yield browser
+        browser.close()
 
 
 @pytest.fixture

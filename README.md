@@ -19,16 +19,16 @@ The following components are currently included in the integration tests:
 ## The operator and the gateway
 What an operator does in a test, they do in the Flotilla frontend: scheduling a mission,
 pausing, resuming and stopping it, maintenance mode, and sending the robots of a plant to
-dock. A [Playwright](https://playwright.dev/python/) browser on the test host is signed in as
-a user of the realm and clicks the same controls a person would.
+dock. A browser in a container of its own, driven by [Playwright](https://playwright.dev/python/),
+is signed in as a user of the realm and clicks the same controls a person would.
 
 The topology follows the deployed environments, as described by the Gateway API routes in
 [robotics-infrastructure](https://github.com/equinor/robotics-infrastructure):
 
 ```
- test host                              Docker network of one test
+ "internet" network of one test         Docker network of one test
  ┌──────────────────────┐   443   ┌─────────────────────────────────────────────┐
- │ Chromium             │────────▶│ gateway (Envoy, TLS)                        │
+ │ browser (Chromium)   │────────▶│ gateway (Envoy, TLS)                        │
  │  one context per user│         │  flotilla.armada.test/      → frontend:3001 │
  └──────────────────────┘         │  flotilla.armada.test/api/* → backend:8000  │
                                   │  sara.armada.test/          → sara:8100     │
@@ -44,10 +44,14 @@ The topology follows the deployed environments, as described by the Gateway API 
   terminates TLS with a certificate from an authority generated for the test.
 - **The frontend** is the deployed nginx image, given the `VITE_*` variables of the deployed
   frontend patch with the gateway's hostnames in them.
-- **Users are outside the Docker network**, as they are outside the cluster. Chromium is told
-  to resolve the three hostnames to the gateway's mapped port, in place of public DNS, and to
-  accept the gateway's certificate by its public key, in place of a publicly trusted one. A
-  browser context is one person: tests with several users give each a context of their own.
+- **Users are outside the Docker network**, as they are outside the cluster. Chromium runs in
+  a container on a second network, which it shares with the gateway and nothing else. The
+  three hostnames resolve to the gateway there, on port 443, and no service can be reached
+  around it. The gateway's certificate is accepted by its public key, in place of a publicly
+  trusted one. The tests drive the browser over Playwright's websocket, so nothing is
+  installed on the test host; the image is built from
+  `robotics_integration_tests/custom_images/browser` for the Playwright version in `uv.lock`.
+  A browser context is one person: tests with several users give each a context of their own.
 - **Keycloak is behind the gateway too**, where Entra ID is a public service. Browsers and
   services use the one issuer URL, `https://login.armada.test/realms/robotics`, and the
   services trust the test's authority through `SSL_CERT_FILE`.
@@ -77,8 +81,13 @@ uv run pytest -s --tracing retain-on-failure robotics_integration_tests/test_ope
 uv run playwright show-trace test-results/<test>/trace.zip
 ```
 
-`--headed` shows the browser while the test runs. CI uploads the traces of failed tests as the
-`browser-traces` artifact.
+`show-trace` opens the trace in a browser on your machine, which
+`uv run playwright install chromium` installs. Dropping the file on
+[trace.playwright.dev](https://trace.playwright.dev) needs neither.
+
+The browser's container has no display, so `--headed` is refused. `--screenshot only-on-failure`
+and `--video retain-on-failure` record what it showed. CI uploads the traces of failed tests
+as the `browser-traces` artifact.
 
 ## Authentication
 The tests run with authentication **enabled and genuinely exercised**, but without Microsoft
@@ -234,7 +243,6 @@ another repository can still swap a different service's image mid-run.
 Clone the repository and install dependencies with [uv](https://docs.astral.sh/uv/):
 ```bash
 uv sync
-uv run playwright install chromium
 ```
 
 The suite needs no secrets and no `.env`. Authentication runs against a local Keycloak realm and
