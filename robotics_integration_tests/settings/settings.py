@@ -14,8 +14,8 @@ class Settings(BaseSettings):
     KEYCLOAK_REALM: str = Field(default="robotics")
 
     # The gateway is the only entry point for browsers, as the ingress gateway is
-    # in the deployed environments. The hostnames resolve to it both inside the
-    # Docker network and, through resolver rules, in the browser. `.test` is
+    # in the deployed environments. The hostnames resolve to it both on the
+    # Docker network of the services and on that of the browser. `.test` is
     # reserved for testing and never resolves publicly.
     GATEWAY_IMAGE: str = Field(default="envoyproxy/envoy:v1.36-latest")
     FLOTILLA_HOSTNAME: str = Field(default="flotilla.armada.test")

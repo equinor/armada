@@ -115,12 +115,6 @@ jobs:
         working-directory: integration-tests
         run: uv sync --frozen
 
-      # The operator's actions are clicks in the Flotilla frontend, in a browser
-      # on the runner that reaches the stack through its gateway.
-      - name: Install the browser
-        working-directory: integration-tests
-        run: uv run --frozen playwright install --with-deps chromium
-
       # Kept out of the integration run on purpose. pytest-xdist queues two tests
       # per worker, so sharing a session with these fast tests leaves half of the
       # workers without an integration test until the first ones have finished.
