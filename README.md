@@ -280,6 +280,7 @@ To run the dev lane, the same combination CI uses for a push to `main`:
 ```bash
 export REGISTRY=ghcr.io/equinor
 FLOTILLA_BACKEND_IMAGE=$REGISTRY/flotilla-backend:dev \
+FLOTILLA_FRONTEND_IMAGE=$REGISTRY/flotilla-frontend:dev \
 FLOTILLA_BROKER_IMAGE=$REGISTRY/flotilla-broker:dev \
 ISAR_ROBOT_IMAGE=$REGISTRY/isar-robot:dev \
 SARA_IMAGE=$REGISTRY/sara:dev \
