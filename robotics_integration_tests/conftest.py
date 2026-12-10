@@ -24,6 +24,12 @@ from testcontainers.core.container import DockerContainer
 from testcontainers.core.network import Network
 
 from robotics_integration_tests.armada import Armada
+from robotics_integration_tests.custom_containers.argo import (
+    ANON_ACCOUNT,
+    VIS_ACCOUNT,
+    Argo,
+    create_argo_environment,
+)
 from robotics_integration_tests.custom_containers.azurite import (
     create_azurite_container,
     azurite_connection_string_for_containers,
@@ -292,7 +298,16 @@ def sara_database(
 
 
 @pytest.fixture
-def armada_storage(network: Network, test_id: str):
+def armada_storage(network: Network, test_id: str, request: pytest.FixtureRequest):
+    raw_account = settings.AZURITE_ACCOUNT
+    location_accounts = (
+        {
+            settings.SARA_ANON_STORAGE_CONTAINER: ANON_ACCOUNT,
+            settings.SARA_VIS_STORAGE_CONTAINER: VIS_ACCOUNT,
+        }
+        if request.node.get_closest_marker("sara_argo")
+        else {}
+    )
     with ExitStack() as stack:
         azurite_containers: Dict[str, AzuriteStorageContainer] = {}
 
@@ -302,6 +317,11 @@ def armada_storage(network: Network, test_id: str):
                     network=network,
                     name=azurite_container_alias,
                     test_id=test_id,
+                    accounts=(
+                        (raw_account, location_accounts[azurite_container_alias])
+                        if azurite_container_alias in location_accounts
+                        else (raw_account,)
+                    ),
                 )
             )
             for azurite_container_alias in settings.AZURITE_ALIASES
@@ -311,14 +331,15 @@ def armada_storage(network: Network, test_id: str):
             wait_for_port_mapping_to_be_available(container=container, port=10000)
             wait_for_azurite_blob_service(container)
 
+            account = location_accounts.get(azurite_container_alias, raw_account)
             docker_connection_string: str = azurite_connection_string_for_containers(
-                settings.AZURITE_ACCOUNT,
+                account,
                 settings.AZURITE_KEY,
                 azurite_container_alias,
                 port=10000,
             )
             host_connection_string: str = azurite_connection_string_for_containers(
-                settings.AZURITE_ACCOUNT,
+                account,
                 settings.AZURITE_KEY,
                 "localhost",
                 port=container.get_exposed_port(10000),
@@ -328,9 +349,27 @@ def armada_storage(network: Network, test_id: str):
                 container=container,
                 docker_connection_string=docker_connection_string,
                 host_connection_string=host_connection_string,
+                account=account,
             )
 
             ensure_blob_containers(host_connection_string, "hua", "kaa", "nls", "test")
+            if (
+                azurite_container_alias == settings.SARA_ANON_STORAGE_CONTAINER
+                and account != raw_account
+            ):
+                # ISAR writes metadata to the anonymized server under the raw account.
+                ensure_blob_containers(
+                    azurite_connection_string_for_containers(
+                        raw_account,
+                        settings.AZURITE_KEY,
+                        "localhost",
+                        container.get_exposed_port(10000),
+                    ),
+                    "hua",
+                    "kaa",
+                    "nls",
+                    "test",
+                )
 
         yield ArmadaStorage(azurite_containers=azurite_containers)
 
@@ -416,6 +455,14 @@ def flotilla_backend(
 
 
 @pytest.fixture
+def argo_environment(
+    network: Network, armada_storage: ArmadaStorage, test_id: str, tmp_path: Path
+):
+    with create_argo_environment(network, armada_storage, test_id, tmp_path) as argo:
+        yield argo
+
+
+@pytest.fixture
 def sara(
     network: Network,
     keycloak: Keycloak,
@@ -423,7 +470,25 @@ def sara(
     armada_storage: ArmadaStorage,
     mqtt_credentials: MqttCredentials,
     test_id: str,
+    request: pytest.FixtureRequest,
 ):
+    argo: Argo | None = (
+        request.getfixturevalue("argo_environment")
+        if request.node.get_closest_marker("sara_argo")
+        else None
+    )
+    analysis_storage = {}
+    if argo:
+        for purpose, alias in (
+            ("Anon", settings.SARA_ANON_STORAGE_CONTAINER),
+            ("Vis", settings.SARA_VIS_STORAGE_CONTAINER),
+        ):
+            location = armada_storage.azurite_containers[alias]
+            analysis_storage[purpose] = (
+                location.account,
+                location.docker_connection_string,
+            )
+
     with create_sara_container(
         network=network,
         keycloak=keycloak,
@@ -437,6 +502,8 @@ def sara(
         port=settings.SARA_PORT,
         alias=settings.SARA_ALIAS,
         test_id=test_id,
+        analysis_storage=analysis_storage,
+        argo=(argo.sara_kubeconfig, argo.namespace) if argo else None,
     ) as sara_container:
         wait_for_port_mapping_to_be_available(
             container=sara_container, port=settings.SARA_PORT
@@ -491,7 +558,12 @@ def _blob_connection_strings(armada: Armada) -> tuple[str, str]:
     containers = armada.armada_storage.azurite_containers
     return (
         containers[settings.SARA_RAW_STORAGE_CONTAINER].docker_connection_string,
-        containers[settings.SARA_ANON_STORAGE_CONTAINER].docker_connection_string,
+        azurite_connection_string_for_containers(
+            settings.AZURITE_ACCOUNT,
+            settings.AZURITE_KEY,
+            settings.SARA_ANON_STORAGE_CONTAINER,
+            port=10000,
+        ),
     )
 
 

@@ -20,11 +20,13 @@ class AzuriteStorageContainer:
         container: StreamLoggingDockerContainer,
         docker_connection_string: str,
         host_connection_string: str,
+        account: str = settings.AZURITE_ACCOUNT,
     ):
         self.alias = alias
         self.container = container
         self.docker_connection_string = docker_connection_string
         self.host_connection_string = host_connection_string
+        self.account = account
 
 
 class ArmadaStorage:
@@ -33,14 +35,19 @@ class ArmadaStorage:
 
 
 def create_azurite_container(
-    network: Network, name: str = "azurite", test_id: str = ""
+    network: Network,
+    name: str = "azurite",
+    test_id: str = "",
+    accounts: tuple[str, ...] = (settings.AZURITE_ACCOUNT,),
 ) -> StreamLoggingDockerContainer:
     # Command binds services to 0.0.0.0 so Docker can map ports
     cmd: str = (
         "azurite --blobHost 0.0.0.0 --queueHost 0.0.0.0 --tableHost 0.0.0.0 --skipApiVersionCheck"
     )
 
-    accounts = f"{settings.AZURITE_ACCOUNT}:{settings.AZURITE_KEY}"
+    account_config = ";".join(
+        f"{account}:{settings.AZURITE_KEY}" for account in accounts
+    )
 
     container: StreamLoggingDockerContainer = (
         StreamLoggingDockerContainer(image=settings.AZURITE_IMAGE, command=cmd)
@@ -48,7 +55,7 @@ def create_azurite_container(
         .with_network(network)
         .with_network_aliases(name)
         .with_exposed_ports(10000)
-        .with_env("AZURITE_ACCOUNTS", accounts)
+        .with_env("AZURITE_ACCOUNTS", account_config)
     )
     return container
 

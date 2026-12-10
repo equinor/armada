@@ -1,0 +1,254 @@
+import json
+import os
+import subprocess
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import docker
+from azure.storage.blob import (
+    AccountSasPermissions,
+    ResourceTypes,
+    generate_account_sas,
+)
+from docker.models.containers import Container
+from loguru import logger
+from testcontainers.core.network import Network
+
+from robotics_integration_tests.custom_containers.azurite import ArmadaStorage
+from robotics_integration_tests.settings.settings import settings
+
+ANON_ACCOUNT = "armadaanon"
+VIS_ACCOUNT = "armadavis"
+WORKFLOW_GROUP = "argoproj.io"
+ANALYZER_SCRIPT = (
+    Path(__file__).resolve().parents[1] / "custom_images/argo_analyzer/analyze.py"
+)
+TEMPLATES = {
+    "anonymizer": "anonymizer-workflow-templates",
+    "rain-drop": "rain-drop-detector-workflow-templates",
+    "fencilla": "fencilla-workflow-templates",
+}
+
+
+def _address(container: Container, network: Network) -> str:
+    container.reload()
+    return container.attrs["NetworkSettings"]["Networks"][network.name]["IPAddress"]
+
+
+class Argo:
+    def __init__(self, kubeconfig: str, namespace: str, sara_kubeconfig: Path) -> None:
+        self.kubeconfig = kubeconfig
+        self.namespace = namespace
+        self.sara_kubeconfig = sara_kubeconfig
+
+    def kubectl(self, *args: str, manifest: dict | None = None) -> str:
+        result = subprocess.run(
+            ["kubectl", "--kubeconfig", self.kubeconfig, "-n", self.namespace, *args],
+            input=json.dumps(manifest) if manifest is not None else None,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=90,
+        )
+        if result.returncode:
+            raise RuntimeError(f"kubectl {' '.join(args)} failed: {result.stderr}")
+        return result.stdout
+
+    def apply(self, *resources: dict) -> None:
+        self.kubectl(
+            "apply",
+            "--server-side",
+            "-f",
+            "-",
+            manifest={"apiVersion": "v1", "kind": "List", "items": resources},
+        )
+
+    def set_scenario(self, scenario: str) -> None:
+        parameters = (
+            "inputBlobStorageLocations",
+            "outputBlobStorageLocation",
+            "extras",
+        )
+        for step, template in TEMPLATES.items():
+            self.apply(
+                {
+                    "apiVersion": f"{WORKFLOW_GROUP}/v1alpha1",
+                    "kind": "WorkflowTemplate",
+                    "metadata": {"name": template},
+                    "spec": {
+                        "templates": [
+                            {
+                                "name": "main",
+                                "inputs": {
+                                    "parameters": [{"name": p} for p in parameters]
+                                },
+                                "script": {
+                                    "image": "python:3.14.2-slim",
+                                    "command": ["python"],
+                                    "source": ANALYZER_SCRIPT.read_text(
+                                        encoding="utf-8"
+                                    ),
+                                    "env": [
+                                        {"name": "STEP", "value": step},
+                                        {"name": "SCENARIO", "value": scenario},
+                                        {
+                                            "name": "RAW_ACCOUNT",
+                                            "value": settings.AZURITE_ACCOUNT,
+                                        },
+                                        {
+                                            "name": "INPUTS",
+                                            "value": "{{inputs.parameters.inputBlobStorageLocations}}",
+                                        },
+                                        {
+                                            "name": "OUTPUT",
+                                            "value": "{{inputs.parameters.outputBlobStorageLocation}}",
+                                        },
+                                        {
+                                            "name": "BLOB_ENDPOINTS",
+                                            "valueFrom": {
+                                                "secretKeyRef": {
+                                                    "name": "blobs",
+                                                    "key": "endpoints",
+                                                }
+                                            },
+                                        },
+                                    ],
+                                },
+                                "outputs": {
+                                    "parameters": [
+                                        {
+                                            "name": "result",
+                                            "valueFrom": {"path": "/tmp/result.json"},
+                                        }
+                                    ]
+                                },
+                            }
+                        ],
+                    },
+                }
+            )
+
+    def workflow(self, name: str) -> dict:
+        return json.loads(self.kubectl("get", "workflow", name, "-o", "json"))
+
+
+@contextmanager
+def create_argo_environment(
+    network: Network, storage: ArmadaStorage, test_id: str, tmp_path: Path
+) -> Iterator[Argo]:
+    argo = Argo(
+        os.environ["ARMADA_ARGO_KUBECONFIG"],
+        f"armada-{test_id}",
+        tmp_path / "sara-kubeconfig",
+    )
+    with closing(docker.from_env()) as client:
+        node = client.containers.get(os.environ["ARMADA_ARGO_NODE"])
+        bridge = client.networks.get(network.name)
+        bridge.connect(node)
+        try:
+            argo.kubectl("create", "namespace", argo.namespace)
+            try:
+                _configure_namespace(argo, network, storage, node)
+                argo.set_scenario("dry")
+                yield argo
+            finally:
+                try:
+                    logger.info(
+                        f"Argo status for {argo.namespace}:\n"
+                        + argo.kubectl("get", "workflows,pods,events")
+                    )
+                finally:
+                    argo.sara_kubeconfig.unlink(missing_ok=True)
+                    argo.kubectl("delete", "namespace", argo.namespace, "--wait=false")
+        finally:
+            bridge.disconnect(node)
+
+
+def _configure_namespace(
+    argo: Argo, network: Network, storage: ArmadaStorage, node: Container
+) -> None:
+    argo.apply(
+        {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": {"name": "armada"}},
+        {
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "Role",
+            "metadata": {"name": "armada"},
+            "rules": [
+                {
+                    "apiGroups": [WORKFLOW_GROUP],
+                    "resources": ["workflows"],
+                    "verbs": ["create", "get", "list", "watch", "patch"],
+                },
+            ],
+        },
+        {
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "RoleBinding",
+            "metadata": {"name": "armada"},
+            "roleRef": {
+                "apiGroup": "rbac.authorization.k8s.io",
+                "kind": "Role",
+                "name": "armada",
+            },
+            "subjects": [{"kind": "ServiceAccount", "name": "armada"}],
+        },
+        {
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "Role",
+            "metadata": {"name": "workflow-executor"},
+            "rules": [
+                {
+                    "apiGroups": [WORKFLOW_GROUP],
+                    "resources": ["workflowtaskresults"],
+                    "verbs": ["create", "patch"],
+                },
+            ],
+        },
+        {
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "RoleBinding",
+            "metadata": {"name": "workflow-executor"},
+            "roleRef": {
+                "apiGroup": "rbac.authorization.k8s.io",
+                "kind": "Role",
+                "name": "workflow-executor",
+            },
+            "subjects": [{"kind": "ServiceAccount", "name": "default"}],
+        },
+    )
+    config = json.loads(
+        argo.kubectl("config", "view", "--minify", "--raw", "-o", "json")
+    )
+    cluster = config["clusters"][0]["cluster"]
+    cluster["server"] = f"https://{_address(node, network)}:6443"
+    cluster["tls-server-name"] = "kubernetes"
+    config["users"][0]["user"] = {
+        "token": argo.kubectl("create", "token", "armada").strip()
+    }
+    argo.sara_kubeconfig.write_text(json.dumps(config), encoding="utf-8")
+    argo.sara_kubeconfig.chmod(0o644)
+
+    endpoints = {}
+    for location in storage.azurite_containers.values():
+        address = _address(location.container.get_wrapped_container(), network)
+        sas = generate_account_sas(
+            account_name=location.account,
+            account_key=settings.AZURITE_KEY,
+            resource_types=ResourceTypes(object=True),
+            permission=AccountSasPermissions(read=True, write=True),
+            expiry=datetime.now(UTC) + timedelta(hours=1),
+        )
+        endpoints[location.account] = [
+            f"http://{address}:10000/{location.account}",
+            sas,
+        ]
+    argo.apply(
+        {
+            "apiVersion": "v1",
+            "kind": "Secret",
+            "metadata": {"name": "blobs"},
+            "stringData": {"endpoints": json.dumps(endpoints)},
+        }
+    )

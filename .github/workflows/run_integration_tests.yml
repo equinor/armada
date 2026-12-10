@@ -132,4 +132,4 @@ jobs:
           GIT_REPOSITORY_FOR_MIGRATIONS_REF: ${{ steps.images.outputs.git_ref }}
           SARA_GIT_REPOSITORY_FOR_MIGRATIONS_REF: ${{ steps.images.outputs.sara_git_ref }}
 
-        run: uv run --frozen pytest -s -n auto --ignore=robotics_integration_tests/unit robotics_integration_tests
+        run: bash scripts/test_sara_with_argo.sh -s -n auto --ignore=robotics_integration_tests/unit robotics_integration_tests

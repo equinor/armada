@@ -15,14 +15,9 @@ from robotics_integration_tests.utilities.authentication import (
     retrieve_access_token_for_integration_tests_app,
 )
 
-# SARA only runs the analyses a mission explicitly asks for; there is no
-# default-analysis-by-file-extension fallback. The dummy mission therefore
-# requests one analysis type on some tasks and none on others, so the suite
-# covers both branches. Flotilla maps this to the SARA analysis "fencilla"
-# (IsarMissionDefinition.ToSaraAnalysisKeys), whose workflow chain begins with
-# the anonymizer.
+# The dummy mission requests Fencilla for two tasks and leaves the third to
+# SARA's normal handling of inspections without an explicit request.
 DUMMY_MISSION_ANALYSIS_TYPE = "Fencilla"
-# Number of tasks in the dummy mission that request an analysis.
 
 
 def _add_headers() -> Dict[str, str]:
@@ -96,8 +91,7 @@ def get_dummy_mission_payload_with_installation(
 ) -> Dict:
     """Three image tasks, two of which request an analysis.
 
-    The third task deliberately requests no analysis: SARA runs only the
-    analyses a mission asks for, so that task must not produce an Analysis.
+    The third task deliberately does not request Fencilla.
     """
     return {
         "tasks": [

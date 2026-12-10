@@ -186,6 +186,27 @@ SARA_GIT_REPOSITORY_FOR_MIGRATIONS_REF=dev \
 uv run pytest -s -n auto --ignore=robotics_integration_tests/unit robotics_integration_tests
 ```
 
+### SARA analysis tests
+
+From the repository root, with Docker running and `kubectl` on `PATH`:
+
+```bash
+bash scripts/test_sara_with_argo.sh
+# Repeat with parallel workers:
+bash scripts/test_sara_with_argo.sh -n 2 robotics_integration_tests/test_sara_analysis.py
+```
+
+The script downloads pinned kind, starts a disposable cluster with a pinned Argo
+controller, and removes it when pytest exits. It uses its own kubeconfig, not
+your current Kubernetes context. CI uses the same script for the integration
+suite; a plain pytest run skips the three Argo cases. The SARA image and migration
+ref must correspond, just as in the other integration tests.
+
+The real controller runs the DAGs SARA submits, including the rain gate. Lightweight
+test workloads read and write Azurite blobs instead of running the analyzer models.
+The tests check the parsed inspection results, artifact bytes, and retry behavior
+through SARA's API; they do not measure analyzer accuracy or browser live refresh.
+
 ### Running against locally built images
 
 By default the tests pull `ghcr.io/equinor/{flotilla-backend,flotilla-broker,sara,isar-robot}`. A change that
@@ -197,7 +218,7 @@ To close that gap, build the images from your local working copies:
 
 ```bash
 scripts/build_local_images.sh           # build and verify
-scripts/build_local_images.sh --run     # ... and run the full suite against them
+scripts/build_local_images.sh --run     # ... and run the tests that don't need Argo
 ```
 
 The script expects the sibling checkouts of the superrepo (`../isar`, `../isar-robot`,
@@ -210,6 +231,9 @@ and `SARA_MIGRATIONS_SOURCE_DIR`, so application code and schema always agree. T
 mounted read-only and copied into the migrations container, which means **uncommitted and
 untracked migrations are picked up**. Set either variable on its own if you want to mix a local
 schema with published images.
+
+To include the SARA analysis tests against local images, use the same environment
+variables printed by the build script with `bash scripts/test_sara_with_argo.sh`.
 
 Two things worth knowing:
 
