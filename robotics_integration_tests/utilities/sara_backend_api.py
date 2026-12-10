@@ -1,21 +1,17 @@
 import time
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Tuple
 
 import requests
 from loguru import logger
 from requests import Response
 
-from robotics_integration_tests.custom_containers.stream_logging_docker_container import (
-    StreamLoggingDockerContainer,
-)
 from robotics_integration_tests.settings.settings import settings
 from robotics_integration_tests.utilities.authentication import (
     retrieve_access_token_for_integration_tests_app,
 )
 
 
-def _add_headers() -> Dict[str, str]:
+def _add_headers() -> dict[str, str]:
     access_token: str = retrieve_access_token_for_integration_tests_app(
         settings.SARA_SCOPE
     )
@@ -23,10 +19,10 @@ def _add_headers() -> Dict[str, str]:
     return headers
 
 
-def _list_database_entries(backend_url: str, request_path: str) -> List[Dict]:
+def _list_database_entries(backend_url: str, request_path: str) -> list[dict]:
     logger.info(f"Listing database entries for path: {backend_url}/{request_path}")
     response: Response = requests.get(
-        f"{backend_url}/{request_path}", headers=_add_headers()
+        f"{backend_url}/{request_path}", headers=_add_headers(), timeout=10
     )
     response.raise_for_status()
     return response.json()
@@ -41,10 +37,10 @@ def wait_for_sara_to_be_responsive(sara_url: str, timeout: int = 60) -> None:
             )
 
         try:
-            analysis_groups: List[Dict] = _list_database_entries(
+            analysis_groups: list[dict] = _list_database_entries(
                 backend_url=sara_url, request_path="api/analysis-group"
             )
-        except Exception as e:
+        except requests.RequestException as e:
             logger.warning(
                 f"Backend is not responsive yet, will retry until timeout... Exception: {e}"
             )
@@ -56,52 +52,94 @@ def wait_for_sara_to_be_responsive(sara_url: str, timeout: int = 60) -> None:
             return
 
 
-def _logs_to_text(logs: Any) -> str:
-    if logs is None:
-        return ""
-    if isinstance(logs, str):
-        return logs
-    if isinstance(logs, (bytes, bytearray)):
-        return logs.decode("utf-8", errors="replace")
-    if isinstance(logs, (list, tuple)):
-        return "\n".join(_logs_to_text(part) for part in logs)
-    return str(logs)
+class SaraInspectionApi:
+    def __init__(self, base_url: str):
+        self.base_url = base_url
 
-
-def wait_for_sara_logs(
-    container: StreamLoggingDockerContainer, log_message: str, timeout: int = 60
-) -> None:
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if log_message in _logs_to_text(container.get_logs()):
-            return
-        time.sleep(1)
-    raise AssertionError(f"Did not find log line within {timeout}s: {log_message}")
-
-
-def wait_for_sara_log_count(
-    container: StreamLoggingDockerContainer,
-    log_message: str,
-    expected_count: int,
-    timeout: int = 60,
-) -> None:
-    """Poll until a log line has occurred exactly expected_count times.
-
-    Waiting for a count rather than a single occurrence is what lets a caller
-    assert that SARA did *not* act on something: wait for the log line that
-    proves every message has been processed, then assert the count of the
-    action itself.
-    """
-    deadline = time.time() + timeout
-    count = 0
-    while time.time() < deadline:
-        count = _logs_to_text(container.get_logs()).count(log_message)
-        if count >= expected_count:
-            break
-        time.sleep(1)
-
-    if count != expected_count:
-        raise AssertionError(
-            f"Expected SARA to log '{log_message}' exactly {expected_count} times "
-            f"within {timeout}s, but it occurred {count} times"
+    def _request(self, method: str, path: str, **kwargs) -> Response:
+        response = requests.request(
+            method,
+            f"{self.base_url}/api/{path}",
+            headers=_add_headers(),
+            timeout=10,
+            **kwargs,
         )
+        response.raise_for_status()
+        return response
+
+    def wait_for_mission_records(
+        self, mission_id: str, installation: str, tags: set[str], timeout: float = 120
+    ) -> dict[str, dict]:
+        deadline = time.monotonic() + timeout
+        records: list[dict] = []
+        while time.monotonic() < deadline:
+            page_number = 1
+            records = []
+            while True:
+                page = self._request(
+                    "GET",
+                    "inspection-record",
+                    params={
+                        "InstallationCode": installation,
+                        "PageNumber": page_number,
+                    },
+                ).json()
+                records.extend(
+                    record
+                    for record in page["items"]
+                    if record["flotillaMissionId"] == mission_id
+                )
+                if page_number >= page["totalPages"]:
+                    break
+                page_number += 1
+            by_tag = {record["tag"]: record for record in records}
+            if tags <= by_tag.keys():
+                assert (
+                    len(records) == len(tags) and by_tag.keys() == tags
+                ), by_tag.keys()
+                return by_tag
+            time.sleep(1)
+        raise AssertionError(
+            f"SARA mission {mission_id} expected tags {tags}, "
+            f"found {[record['tag'] for record in records]}"
+        )
+
+    def wait_for_run(
+        self, inspection_id: str, status: str, *, after: int = 0, timeout: float = 180
+    ) -> tuple[dict, dict, dict]:
+        deadline = time.monotonic() + timeout
+        observed = []
+        while time.monotonic() < deadline:
+            record = self._request(
+                "GET", f"inspection-record/inspection-id/{inspection_id}"
+            ).json()
+            analyses = [
+                a for a in record["analyses"] if a["analysisType"] == "Fencilla"
+            ]
+            assert len(analyses) == 1, record["analyses"]
+            analysis = analyses[0]
+            observed = [
+                (r["id"], r["runNumber"], r["status"]) for r in analysis["runs"]
+            ]
+            run = max(analysis["runs"], key=lambda r: r["runNumber"], default=None)
+            if run and run["runNumber"] > after:
+                if run["status"] == status:
+                    return record, analysis, run
+                if run["status"] in {"Succeeded", "Skipped", "Failed"}:
+                    errors = [
+                        (w["workflowType"], w["status"], w["errorMessage"])
+                        for w in run["workflows"]
+                    ]
+                    raise AssertionError(
+                        f"SARA inspection {inspection_id} reached {run['status']}, "
+                        f"expected {status}: {errors}"
+                    )
+            time.sleep(1)
+        raise AssertionError(
+            f"SARA inspection {inspection_id} expected {status} after run {after}; "
+            f"observed (id, number, status): {observed}"
+        )
+
+    def retry(self, workflow_id: str) -> None:
+        response = self._request("POST", f"workflow/id/{workflow_id}/retry")
+        assert response.status_code == 202, response.text
