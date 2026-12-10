@@ -147,6 +147,7 @@ Called from other repositories with `uses: equinor/armada/.github/workflows/<fil
 | [trufflehog_scan.yml](./.github/workflows/trufflehog_scan.yml) | Secret scanning (PRs scan only the added commits, other events scan full history) | `contents: read` | PR to `main`, push to `main` |
 | [codeql_analysis.yml](./.github/workflows/codeql_analysis.yml) | Static analysis (`security-extended`) for `python`, `csharp`, `javascript-typescript`, `actions` | `security-events: write`, `contents: read`, `actions: read`, `packages: read` | push/PR to `main`, weekly |
 | [dependency_review.yml](./.github/workflows/dependency_review.yml) | Blocks PRs adding vulnerable dependencies | `contents: read` | PR to `main` |
+| [trivy_dependency_scan.yml](./.github/workflows/trivy_dependency_scan.yml) | Vulnerabilities in everything the lockfiles resolve to, including transitive dependencies; optional CycloneDX SBOM (`generate_sbom: true`). Non-blocking by default; pass `exit_code: "1"` to block | `security-events: write`, `contents: read`, `actions: read` | push/PR to `main`, weekly |
 
 Example caller:
 ```yaml
