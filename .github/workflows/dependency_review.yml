@@ -1,0 +1,32 @@
+name: Dependency review
+
+on:
+  workflow_call:
+    inputs:
+      fail_on_severity:
+        description: "Fail the check when a newly added dependency has a vulnerability of at least this severity (low, moderate, high, critical)"
+        required: false
+        type: string
+        default: "high"
+
+# Permissions must be provided from calling workflow
+permissions:
+  contents: read
+
+jobs:
+  dependency-review:
+    name: Review dependency changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7
+        with:
+          persist-credentials: false
+
+      - name: Dependency review
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec #v5.0.1
+        with:
+          fail-on-severity: ${{ inputs.fail_on_severity }}

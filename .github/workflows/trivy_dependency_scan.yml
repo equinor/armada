@@ -1,0 +1,95 @@
+name: Trivy dependency vulnerability scan
+
+on:
+  workflow_call:
+    inputs:
+      scan_path:
+        description: "Path to scan for lockfiles and manifests (uv.lock, package-lock.json, pnpm-lock.yaml, *.csproj / packages.lock.json, ...)"
+        required: false
+        type: string
+        default: "."
+      severity:
+        description: "Comma-separated severities to report"
+        required: false
+        type: string
+        default: "CRITICAL,HIGH"
+      ignore_unfixed:
+        description: "Ignore vulnerabilities that have no fixed version yet"
+        required: false
+        type: boolean
+        default: true
+      skip_dirs:
+        description: "Comma-separated list of directories to skip (passed to trivy --skip-dirs)"
+        required: false
+        type: string
+        default: ""
+      exit_code:
+        description: "Trivy exit code when findings are reported. Use '1' to make the scan blocking."
+        required: false
+        type: string
+        default: "0"
+      generate_sbom:
+        description: "Also generate a CycloneDX SBOM and upload it as a workflow artifact"
+        required: false
+        type: boolean
+        default: false
+
+# Permissions must be provided from calling workflow
+permissions:
+  security-events: write
+  contents: read
+  actions: read
+
+jobs:
+  trivy-dependency-scan:
+    name: Scan dependencies with Trivy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      security-events: write
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7
+        with:
+          persist-credentials: false
+
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: 'fs'
+          scan-ref: ${{ inputs.scan_path }}
+          scanners: 'vuln'
+          severity: ${{ inputs.severity }}
+          ignore-unfixed: ${{ inputs.ignore_unfixed }}
+          limit-severities-for-sarif: true
+          format: 'sarif'
+          output: 'trivy-results-deps.sarif'
+          exit-code: ${{ inputs.exit_code }}
+          skip-dirs: ${{ inputs.skip_dirs }}
+
+      - name: Upload scan results to GitHub Security tab
+        if: ${{ !cancelled() }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 #v4
+        with:
+          sarif_file: 'trivy-results-deps.sarif'
+          category: trivy-dependencies
+
+      - name: Generate CycloneDX SBOM
+        if: ${{ inputs.generate_sbom }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: 'fs'
+          scan-ref: ${{ inputs.scan_path }}
+          format: 'cyclonedx'
+          output: 'sbom.cdx.json'
+          skip-dirs: ${{ inputs.skip_dirs }}
+
+      - name: Upload SBOM
+        if: ${{ inputs.generate_sbom }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 #v7
+        with:
+          name: sbom-cyclonedx
+          path: sbom.cdx.json
+          if-no-files-found: error

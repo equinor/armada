@@ -1,0 +1,43 @@
+name: Zizmor GitHub Actions scan
+
+on:
+  workflow_call:
+    inputs:
+      min_severity:
+        description: "Minimum severity to report (unknown, informational, low, medium, high)"
+        required: false
+        type: string
+        default: "low"
+      persona:
+        description: "Auditing persona (regular, pedantic, auditor)"
+        required: false
+        type: string
+        default: "regular"
+
+# Permissions must be provided from calling workflow
+permissions:
+  security-events: write
+  contents: read
+  actions: read
+
+jobs:
+  zizmor:
+    name: Scan workflows with zizmor
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      security-events: write
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7
+        with:
+          persist-credentials: false
+
+      - name: Run zizmor
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 #v0.9.2
+        with:
+          advanced-security: true
+          min-severity: ${{ inputs.min_severity }}
+          persona: ${{ inputs.persona }}
