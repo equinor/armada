@@ -137,6 +137,41 @@ Note that this orders the lane's tag for the repository that triggered the run o
 image producing repositories share the `:dev` and `:latest` tags, so a concurrent deploy in
 another repository can still swap a different service's image mid-run.
 
+## Reusable security workflows
+Called from other repositories with `uses: equinor/armada/.github/workflows/<file>@main`. The caller must grant the permissions listed.
+
+| Workflow | Purpose | Caller permissions | Suggested triggers |
+| --- | --- | --- | --- |
+| [trivy_config_scan.yml](./.github/workflows/trivy_config_scan.yml) | IaC and Dockerfile misconfiguration | `security-events: write`, `contents: read`, `actions: read` | push/PR to `main`, weekly |
+| [trufflehog_scan.yml](./.github/workflows/trufflehog_scan.yml) | Secret scanning (PRs scan only the added commits, other events scan full history) | `contents: read` | PR to `main`, push to `main` |
+| [codeql_analysis.yml](./.github/workflows/codeql_analysis.yml) | Static analysis (`security-extended`) for `python`, `csharp`, `javascript-typescript`, `actions` | `security-events: write`, `contents: read`, `actions: read`, `packages: read` | push/PR to `main`, weekly |
+| [dependency_review.yml](./.github/workflows/dependency_review.yml) | Blocks PRs adding vulnerable dependencies | `contents: read` | PR to `main` |
+
+Example caller:
+```yaml
+name: CodeQL
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  schedule:
+    - cron: "19 0 * * 0"
+
+permissions:
+  security-events: write
+  contents: read
+  actions: read
+  packages: read
+
+jobs:
+  codeql:
+    uses: equinor/armada/.github/workflows/codeql_analysis.yml@main
+    with:
+      languages: '["csharp","actions"]'
+```
+
 ## Local development
 Clone the repository and install dependencies with [uv](https://docs.astral.sh/uv/):
 ```bash

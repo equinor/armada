@@ -1,0 +1,38 @@
+name: TruffleHog secret scan
+
+on:
+  workflow_call:
+    inputs:
+      extra_args:
+        description: "Arguments passed to trufflehog"
+        required: false
+        type: string
+        default: "--results=verified,unknown"
+
+# Permissions must be provided from calling workflow
+permissions:
+  contents: read
+
+jobs:
+  trufflehog-scan:
+    name: Scan with TruffleHog
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # On pull requests, scan only what the PR adds. On push or schedule, scan
+      # the full history (an empty base makes trufflehog scan everything).
+      - name: TruffleHog OSS
+        uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 #v3
+        with:
+          path: ./
+          base: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+          head: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || '' }}
+          extra_args: ${{ inputs.extra_args }}
