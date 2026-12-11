@@ -124,23 +124,31 @@ jobs:
             done
           }
 
+          # Entries may be indented under `images:` or not; apply_edit already
+          # accepts both, so match newName after any leading whitespace.
           check_unpinned_pair() {
-            local image_name line_number tag_line
+            local image_name line_number name_line indent tag_line
             for image_name in "$IMAGE_NAME" "$PAIRED_IMAGE_NAME"; do
-              line_number=$(grep -n -x "  newName: ${REGISTRY}/${image_name}" "$KUSTOMIZATION_FILE" | cut -d ':' -f 1)
+              line_number=$(awk -v name="newName: ${REGISTRY}/${image_name}" '
+                { line = $0; sub(/^[ \t]+/, "", line) }
+                line == name { print NR }
+              ' "$KUSTOMIZATION_FILE")
               if [[ ! "$line_number" =~ ^[0-9]+$ ]]; then
                 echo "Expected exactly one image entry for ${REGISTRY}/${image_name}" >&2
                 return 1
               fi
+              name_line=$(sed -n "${line_number}p" "$KUSTOMIZATION_FILE")
+              indent="${name_line%%newName:*}"
               tag_line=$(sed -n "$((line_number + 1))p" "$KUSTOMIZATION_FILE")
-              if [[ "$tag_line" != "  newTag: "* ]]; then
+              if [[ "$tag_line" != "${indent}newTag: "* ]]; then
                 echo "Expected newTag immediately after ${REGISTRY}/${image_name}" >&2
                 return 1
               fi
-              if ! awk -v name="${REGISTRY}/${image_name}" '
-                $0 == "  newName: " name { in_image = 1; next }
-                in_image && /^[^ ]/ { exit }
-                in_image && /^  digest:/ { found_digest = 1; exit }
+              if ! awk -v name="newName: ${REGISTRY}/${image_name}" '
+                { line = $0; sub(/^[ \t]+/, "", line) }
+                !in_image && line == name { in_image = 1; next }
+                in_image && (line ~ /^- / || $0 ~ /^[^ \t]/) { exit }
+                in_image && line ~ /^digest:/ { found_digest = 1; exit }
                 END { if (found_digest) exit 1 }
               ' "$KUSTOMIZATION_FILE"; then
                 echo "Remove pinned digest for ${REGISTRY}/${image_name} before updating tags" >&2
