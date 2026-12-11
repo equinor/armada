@@ -136,7 +136,7 @@ jobs:
           SARA_GIT_REPOSITORY_FOR_MIGRATIONS_REF: ${{ steps.images.outputs.sara_git_ref }}
 
         run: >-
-          bash scripts/test_sara_with_argo.sh -s -n auto
+          uv run --frozen pytest --sara-argo -s -n auto
           --tracing retain-on-failure --screenshot only-on-failure
           --ignore=robotics_integration_tests/unit robotics_integration_tests
 
