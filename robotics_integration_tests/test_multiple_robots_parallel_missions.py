@@ -16,6 +16,7 @@ from robotics_integration_tests.utilities.flotilla_backend_api import (
     wait_for_all_mission_run_statuses,
     wait_for_all_robot_statuses,
 )
+from robotics_integration_tests.utilities.sara_backend_api import SaraInspectionApi
 from robotics_integration_tests.utilities.teams_notifications import (
     wait_for_all_teams_notifications,
 )
@@ -60,7 +61,7 @@ def test_robots_play_out_their_missions_without_interference(
             armada=armada, robot=armada.robots[robot.name]
         )
 
-    wait_for_all_mission_run_statuses(
+    completed_runs = wait_for_all_mission_run_statuses(
         backend_url,
         {
             mission_runs[robot.name]["id"]: _expected_mission_status(robot)
@@ -73,6 +74,20 @@ def test_robots_play_out_their_missions_without_interference(
     )
 
     _assert_blobs_and_notifications(armada, mission_runs)
+    expected_tasks = {}
+    for robot in ROSTER:
+        mission_id = mission_runs[robot.name]["id"]
+        expected_tasks[mission_id] = (
+            {}
+            if robot.should_fail_normal_task
+            else {
+                task["id"]: task["tagId"]
+                for task in completed_runs[mission_id]["tasks"]
+            }
+        )
+    SaraInspectionApi(armada.sara.backend_url).wait_for_mission_records(
+        ROSTER[0].plant.installation_code, expected_tasks
+    )
 
 
 def _assert_blobs_and_notifications(

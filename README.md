@@ -192,20 +192,23 @@ From the repository root, with Docker running and `kubectl` on `PATH`:
 
 ```bash
 bash scripts/test_sara_with_argo.sh
-# Repeat with parallel workers:
-bash scripts/test_sara_with_argo.sh -n 2 robotics_integration_tests/test_sara_analysis.py
+# Run all integration tests with the same Argo coverage as CI:
+bash scripts/test_sara_with_argo.sh -n auto --ignore=robotics_integration_tests/unit robotics_integration_tests
 ```
 
 The script downloads pinned kind, starts a disposable cluster with a pinned Argo
 controller, and removes it when pytest exits. It uses its own kubeconfig, not
-your current Kubernetes context. CI uses the same script for the integration
-suite; a plain pytest run skips the three Argo cases. The SARA image and migration
-ref must correspond, just as in the other integration tests.
+your current Kubernetes context and passes `--sara-argo` to pytest. CI uses the
+same script. Plain pytest runs the same mission tests and checks SARA ingestion
+without Kubernetes. Only the successful three-tag mission uses Argo to verify
+completed results. The SARA image and migration ref must correspond, just as
+in the other integration tests.
 
-The real controller runs the DAGs SARA submits, including the rain gate. Lightweight
-test workloads read and write Azurite blobs instead of running the analyzer models.
-The tests check the parsed inspection results, artifact bytes, and retry behavior
-through SARA's API; they do not measure analyzer accuracy or browser live refresh.
+The real controller runs the Fencilla DAG SARA submits. Lightweight test workloads
+read and write Azurite blobs instead of running the analyzer models. The mission
+test checks the parsed result and downloads the artifacts SARA reports. The
+pause/resume and parallel mission tests check that SARA associates inspections
+with the right tasks and runs without needing completed analyses.
 
 ### Running against locally built images
 

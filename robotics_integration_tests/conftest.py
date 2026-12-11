@@ -150,6 +150,33 @@ def _pull_latest_images() -> None:
             logger.info(f"Successfully pulled {image}")
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--sara-argo",
+        action="store_true",
+        help="Require real Argo for opted-in SARA assertions",
+    )
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    if config.getoption("--sara-argo"):
+        kubeconfig = os.environ.get("ARMADA_ARGO_KUBECONFIG")
+        if (
+            not kubeconfig
+            or not Path(kubeconfig).is_file()
+            or not os.environ.get("ARMADA_ARGO_NODE")
+        ):
+            raise pytest.UsageError(
+                "--sara-argo needs a cluster; run bash scripts/test_sara_with_argo.sh"
+            )
+
+
+def _uses_argo(request: pytest.FixtureRequest) -> bool:
+    return request.config.getoption("--sara-argo") and bool(
+        request.node.get_closest_marker("sara_argo")
+    )
+
+
 @pytest.fixture(scope="session")
 def shared_session_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A directory shared by all pytest-xdist workers of this run, unique per run.
@@ -305,7 +332,7 @@ def armada_storage(network: Network, test_id: str, request: pytest.FixtureReques
             settings.SARA_ANON_STORAGE_CONTAINER: ANON_ACCOUNT,
             settings.SARA_VIS_STORAGE_CONTAINER: VIS_ACCOUNT,
         }
-        if request.node.get_closest_marker("sara_argo")
+        if _uses_argo(request)
         else {}
     )
     with ExitStack() as stack:
@@ -455,7 +482,12 @@ def flotilla_backend(
 
 
 @pytest.fixture
-def argo_environment(
+def argo_environment(request: pytest.FixtureRequest):
+    return request.getfixturevalue("_argo_environment") if _uses_argo(request) else None
+
+
+@pytest.fixture
+def _argo_environment(
     network: Network, armada_storage: ArmadaStorage, test_id: str, tmp_path: Path
 ):
     with create_argo_environment(network, armada_storage, test_id, tmp_path) as argo:
@@ -470,13 +502,9 @@ def sara(
     armada_storage: ArmadaStorage,
     mqtt_credentials: MqttCredentials,
     test_id: str,
-    request: pytest.FixtureRequest,
+    argo_environment: Argo | None,
 ):
-    argo: Argo | None = (
-        request.getfixturevalue("argo_environment")
-        if request.node.get_closest_marker("sara_argo")
-        else None
-    )
+    argo = argo_environment
     analysis_storage = {}
     if argo:
         for purpose, alias in (

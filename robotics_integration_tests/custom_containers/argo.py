@@ -65,7 +65,7 @@ class Argo:
             manifest={"apiVersion": "v1", "kind": "List", "items": resources},
         )
 
-    def set_scenario(self, scenario: str) -> None:
+    def install_analyzer_templates(self) -> None:
         parameters = (
             "inputBlobStorageLocations",
             "outputBlobStorageLocation",
@@ -92,7 +92,6 @@ class Argo:
                                     ),
                                     "env": [
                                         {"name": "STEP", "value": step},
-                                        {"name": "SCENARIO", "value": scenario},
                                         {
                                             "name": "RAW_ACCOUNT",
                                             "value": settings.AZURITE_ACCOUNT,
@@ -151,7 +150,7 @@ def create_argo_environment(
             argo.kubectl("create", "namespace", argo.namespace)
             try:
                 _configure_namespace(argo, network, storage, node)
-                argo.set_scenario("dry")
+                argo.install_analyzer_templates()
                 yield argo
             finally:
                 try:
