@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from docker.models.networks import Network
 
 from robotics_integration_tests.custom_containers.keycloak import Keycloak
@@ -35,6 +37,8 @@ def create_sara_container(
     port: int = 8100,
     alias: str = "sara",
     test_id: str = "",
+    analysis_storage: dict[str, tuple[str, str]] | None = None,
+    argo: tuple[Path, str] | None = None,
 ) -> StreamLoggingDockerContainer:
     container: StreamLoggingDockerContainer = (
         StreamLoggingDockerContainer(image=image)
@@ -62,4 +66,14 @@ def create_sara_container(
         )
     )
 
+    for purpose, (account, connection_string) in (analysis_storage or {}).items():
+        container.with_env(f"Storage__{purpose}StorageAccount", account).with_env(
+            f"BlobStorage__{account}__ConnectionString", connection_string
+        )
+    if argo is not None:
+        kubeconfig, namespace = argo
+        config_path = "/tmp/armada-kubeconfig"
+        container.with_env("ArgoWorkflowsNamespace", namespace)
+        container.with_env("KUBECONFIG", config_path)
+        container.with_volume_mapping(kubeconfig, config_path)
     return container

@@ -1,6 +1,9 @@
 from typing import Dict
 
+import pytest
+
 from robotics_integration_tests.armada import Armada
+from robotics_integration_tests.custom_containers.argo import Argo
 from robotics_integration_tests.custom_containers.isar import IsarRobot, RobotConfig
 from robotics_integration_tests.settings.settings import settings
 from robotics_integration_tests.utilities.blob_storage import (
@@ -11,30 +14,27 @@ from robotics_integration_tests.utilities.flotilla_backend_api import (
     wait_for_mission_run_status,
     wait_for_robot_status,
 )
-from robotics_integration_tests.utilities.sara_backend_api import (
-    wait_for_sara_log_count,
-    wait_for_sara_logs,
+from robotics_integration_tests.utilities.sara_analysis_assertions import (
+    assert_fencilla_results_and_artifacts,
 )
-
-# Logged by SARA's MQTT handler when triggering an inspection record's
-# analyses throws.
-SARA_ANALYSIS_TRIGGER_FAILED_LOG = (
-    "Error occurred while triggering analyses for InspectionId"
-)
+from robotics_integration_tests.utilities.sara_backend_api import SaraInspectionApi
 
 ROSTER = [RobotConfig(name="Placebot")]
 
 
+@pytest.mark.sara_argo
 def test_simple_mission_with_three_tags_is_successful(
     armada_with_robot_roster,
+    argo_environment: Argo | None,
 ) -> None:
+    assert argo_environment is not None, "This mission requires the SARA Argo fixture"
     armada: Armada = armada_with_robot_roster(ROSTER)
     robot: IsarRobot = armada.robots[ROSTER[0].name]
     mission_run: Dict = schedule_dummy_mission(
         armada.flotilla_backend.backend_url, robot
     )
 
-    wait_for_mission_run_status(
+    mission_run = wait_for_mission_run_status(
         backend_url=armada.flotilla_backend.backend_url,
         mission_run_id=mission_run["id"],
         expected_status="Successful",
@@ -54,26 +54,27 @@ def test_simple_mission_with_three_tags_is_successful(
         expected_status="Home",
     )
 
-    # There is no Argo in the test environment, so submitting the analysis
-    # throws and SARA logs once per inspection record that requested one.
-    # SARA does not log per workflow type, so this cannot assert on the
-    # anonymizer specifically.
-    wait_for_sara_logs(
-        container=armada.sara.container,
-        log_message=SARA_ANALYSIS_TRIGGER_FAILED_LOG,
-    )
+    sara = SaraInspectionApi(armada.sara.backend_url)
+    tasks = {task["id"]: task["tagId"] for task in mission_run["tasks"]}
+    records = sara.wait_for_mission_records(
+        robot.installation_code, {mission_run["id"]: tasks}
+    )[mission_run["id"]]
+    assert {
+        record["tag"]: [a["analysisType"] for a in record["analyses"]]
+        for record in records.values()
+    } == {
+        "57-2030DC": ["Fencilla"],
+        "13-2036PT": ["Fencilla"],
+        "65-2015OH": ["Anonymize"],
+    }
 
-    # SARA runs only the analyses a mission explicitly asks for; there is no
-    # default analysis by file extension. Wait until every inspection result
-    # has been ingested, then assert that only the tasks requesting an analysis
-    # triggered one.
-    wait_for_sara_log_count(
-        container=armada.sara.container,
-        log_message="Created inspection record with InspectionId",
-        expected_count=len(mission_run.get("tasks")),
-    )
-    wait_for_sara_log_count(
-        container=armada.sara.container,
-        log_message=SARA_ANALYSIS_TRIGGER_FAILED_LOG,
-        expected_count=len(mission_run.get("tasks")),
+    assert_fencilla_results_and_artifacts(
+        armada,
+        argo_environment,
+        sara,
+        [
+            inspection_id
+            for inspection_id, record in records.items()
+            if record["tag"] in {"57-2030DC", "13-2036PT"}
+        ],
     )

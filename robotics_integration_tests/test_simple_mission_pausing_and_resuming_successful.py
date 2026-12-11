@@ -20,6 +20,7 @@ from robotics_integration_tests.utilities.flotilla_backend_api import (
     wait_for_robot_status,
     wait_for_second_task_status_of_mission_run,
 )
+from robotics_integration_tests.utilities.sara_backend_api import SaraInspectionApi
 
 ROSTER = [RobotConfig(name="Placebot")]
 
@@ -74,7 +75,7 @@ def test_simple_mission_pausing_and_resuming_successfully(
         expected_status="Ongoing",
     )
 
-    wait_for_mission_run_status(
+    completed_mission = wait_for_mission_run_status(
         backend_url=armada.flotilla_backend.backend_url,
         mission_run_id=mission_run_id,
         expected_status="Successful",
@@ -92,4 +93,13 @@ def test_simple_mission_pausing_and_resuming_successfully(
         backend_url=armada.flotilla_backend.backend_url,
         robot_name=robot.name,
         expected_status="Home",
+    )
+
+    SaraInspectionApi(armada.sara.backend_url).wait_for_mission_records(
+        robot.installation_code,
+        {
+            mission_run_id: {
+                task["id"]: task["tagId"] for task in completed_mission["tasks"]
+            }
+        },
     )

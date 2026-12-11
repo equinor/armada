@@ -31,3 +31,6 @@ where = ["robotics_integration_tests"]
 dev = [
     "pytest-xdist>=3.8.0",
 ]
+
+[tool.pytest.ini_options]
+markers = ["sara_argo: uses the dedicated real Argo integration cluster"]
