@@ -191,18 +191,17 @@ uv run pytest -s -n auto --ignore=robotics_integration_tests/unit robotics_integ
 From the repository root, with Docker running and `kubectl` on `PATH`:
 
 ```bash
-bash scripts/test_sara_with_argo.sh
+uv run --frozen pytest --sara-argo robotics_integration_tests/test_simple_mission_is_successful.py
 # Run all integration tests with the same Argo coverage as CI:
-bash scripts/test_sara_with_argo.sh -n auto --ignore=robotics_integration_tests/unit robotics_integration_tests
+uv run --frozen pytest --sara-argo -n auto --ignore=robotics_integration_tests/unit robotics_integration_tests
 ```
 
-The script downloads pinned kind, starts a disposable cluster with a pinned Argo
-controller, and removes it when pytest exits. It uses its own kubeconfig, not
-your current Kubernetes context and passes `--sara-argo` to pytest. CI uses the
-same script. Plain pytest runs the same mission tests and checks SARA ingestion
-without Kubernetes. Only the successful three-tag mission uses Argo to verify
-completed results. The SARA image and migration ref must correspond, just as
-in the other integration tests.
+With `--sara-argo`, pytest starts a disposable kind cluster with a pinned Argo
+controller only when the successful three-tag mission runs. The fixture uses
+its own kubeconfig, not your current Kubernetes context, and deletes the cluster
+after the test. Without the flag, that mission checks SARA ingestion without
+Kubernetes. CI passes the flag to verify completed results as well. The SARA
+image and migration ref must correspond, just as in the other integration tests.
 
 The real controller runs the Fencilla DAG SARA submits. Lightweight test workloads
 read and write Azurite blobs instead of running the analyzer models. The mission
@@ -236,7 +235,8 @@ untracked migrations are picked up**. Set either variable on its own if you want
 schema with published images.
 
 To include the SARA analysis tests against local images, use the same environment
-variables printed by the build script with `bash scripts/test_sara_with_argo.sh`.
+variables printed by the build script with `uv run --frozen pytest --sara-argo
+robotics_integration_tests/test_simple_mission_is_successful.py`.
 
 Two things worth knowing:
 

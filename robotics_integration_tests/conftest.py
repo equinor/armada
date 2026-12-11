@@ -28,6 +28,7 @@ from robotics_integration_tests.custom_containers.argo import (
     ANON_ACCOUNT,
     VIS_ACCOUNT,
     Argo,
+    create_argo_cluster,
     create_argo_environment,
 )
 from robotics_integration_tests.custom_containers.azurite import (
@@ -156,19 +157,6 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         action="store_true",
         help="Require real Argo for opted-in SARA assertions",
     )
-
-
-def pytest_configure(config: pytest.Config) -> None:
-    if config.getoption("--sara-argo"):
-        kubeconfig = os.environ.get("ARMADA_ARGO_KUBECONFIG")
-        if (
-            not kubeconfig
-            or not Path(kubeconfig).is_file()
-            or not os.environ.get("ARMADA_ARGO_NODE")
-        ):
-            raise pytest.UsageError(
-                "--sara-argo needs a cluster; run bash scripts/test_sara_with_argo.sh"
-            )
 
 
 def _uses_argo(request: pytest.FixtureRequest) -> bool:
@@ -490,7 +478,12 @@ def argo_environment(request: pytest.FixtureRequest):
 def _argo_environment(
     network: Network, armada_storage: ArmadaStorage, test_id: str, tmp_path: Path
 ):
-    with create_argo_environment(network, armada_storage, test_id, tmp_path) as argo:
+    with (
+        create_argo_cluster(test_id, tmp_path) as (kubeconfig, node_name),
+        create_argo_environment(
+            network, armada_storage, test_id, tmp_path, kubeconfig, node_name
+        ) as argo,
+    ):
         yield argo
 
 

@@ -1,12 +1,16 @@
+import hashlib
 import json
-import os
+import platform
+import shutil
 import subprocess
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import docker
+import requests
 from azure.storage.blob import (
     AccountSasPermissions,
     ResourceTypes,
@@ -22,6 +26,8 @@ from robotics_integration_tests.settings.settings import settings
 ANON_ACCOUNT = "armadaanon"
 VIS_ACCOUNT = "armadavis"
 WORKFLOW_GROUP = "argoproj.io"
+KIND_VERSION = "v0.29.0"
+ARGO_VERSION = "v3.7.18"
 ANALYZER_SCRIPT = (
     Path(__file__).resolve().parents[1] / "custom_images/argo_analyzer/analyze.py"
 )
@@ -37,24 +43,114 @@ def _address(container: Container, network: Network) -> str:
     return container.attrs["NetworkSettings"]["Networks"][network.name]["IPAddress"]
 
 
+def _run(*command: str, stdin: str | None = None, timeout: int = 90) -> str:
+    result = subprocess.run(
+        command,
+        input=stdin,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+    if result.returncode:
+        raise RuntimeError(
+            f"{' '.join(command)} failed:\n{result.stdout}{result.stderr}"
+        )
+    return result.stdout
+
+
+def _download_kind(destination: Path) -> None:
+    os_name = platform.system().lower()
+    arch = {"x86_64": "amd64", "arm64": "arm64", "aarch64": "arm64"}.get(
+        platform.machine()
+    )
+    if os_name not in {"darwin", "linux"} or arch is None:
+        raise RuntimeError(f"No kind fixture binary for {platform.platform()}")
+
+    url = f"https://github.com/kubernetes-sigs/kind/releases/download/{KIND_VERSION}/kind-{os_name}-{arch}"
+    checksum = requests.get(f"{url}.sha256sum", timeout=30)
+    checksum.raise_for_status()
+    binary = requests.get(url, timeout=60)
+    binary.raise_for_status()
+    if hashlib.sha256(binary.content).hexdigest() != checksum.text.split()[0]:
+        raise RuntimeError(f"kind {KIND_VERSION} download checksum does not match")
+    destination.write_bytes(binary.content)
+    destination.chmod(0o755)
+
+
+@contextmanager
+def create_argo_cluster(test_id: str, tmp_path: Path) -> Iterator[tuple[Path, str]]:
+    if shutil.which("kubectl") is None:
+        raise RuntimeError("The --sara-argo fixture requires kubectl on PATH")
+
+    cluster = f"armada-sara-{test_id}"
+    with TemporaryDirectory(dir=tmp_path) as directory:
+        kind = Path(directory) / "kind"
+        kubeconfig = Path(directory) / "kubeconfig"
+        _download_kind(kind)
+        kubectl = ("kubectl", "--kubeconfig", str(kubeconfig))
+        try:
+            _run(
+                str(kind),
+                "create",
+                "cluster",
+                "--name",
+                cluster,
+                "--kubeconfig",
+                str(kubeconfig),
+                "--wait",
+                "120s",
+                timeout=240,
+            )
+            _run(*kubectl, "create", "namespace", "argo")
+            _run(
+                *kubectl,
+                "-n",
+                "argo",
+                "apply",
+                "--server-side",
+                "-f",
+                f"https://github.com/argoproj/argo-workflows/releases/download/{ARGO_VERSION}/install.yaml",
+            )
+            _run(
+                *kubectl,
+                "-n",
+                "argo",
+                "rollout",
+                "status",
+                "deployment/workflow-controller",
+                "--timeout=180s",
+                timeout=190,
+            )
+            yield kubeconfig, f"{cluster}-control-plane"
+        finally:
+            _run(
+                str(kind),
+                "delete",
+                "cluster",
+                "--name",
+                cluster,
+                "--kubeconfig",
+                str(kubeconfig),
+            )
+
+
 class Argo:
-    def __init__(self, kubeconfig: str, namespace: str, sara_kubeconfig: Path) -> None:
+    def __init__(self, kubeconfig: Path, namespace: str, sara_kubeconfig: Path) -> None:
         self.kubeconfig = kubeconfig
         self.namespace = namespace
         self.sara_kubeconfig = sara_kubeconfig
 
     def kubectl(self, *args: str, manifest: dict | None = None) -> str:
-        result = subprocess.run(
-            ["kubectl", "--kubeconfig", self.kubeconfig, "-n", self.namespace, *args],
-            input=json.dumps(manifest) if manifest is not None else None,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=90,
+        return _run(
+            "kubectl",
+            "--kubeconfig",
+            str(self.kubeconfig),
+            "-n",
+            self.namespace,
+            *args,
+            stdin=json.dumps(manifest) if manifest is not None else None,
         )
-        if result.returncode:
-            raise RuntimeError(f"kubectl {' '.join(args)} failed: {result.stderr}")
-        return result.stdout
 
     def apply(self, *resources: dict) -> None:
         self.kubectl(
@@ -135,15 +231,20 @@ class Argo:
 
 @contextmanager
 def create_argo_environment(
-    network: Network, storage: ArmadaStorage, test_id: str, tmp_path: Path
+    network: Network,
+    storage: ArmadaStorage,
+    test_id: str,
+    tmp_path: Path,
+    kubeconfig: Path,
+    node_name: str,
 ) -> Iterator[Argo]:
     argo = Argo(
-        os.environ["ARMADA_ARGO_KUBECONFIG"],
+        kubeconfig,
         f"armada-{test_id}",
         tmp_path / "sara-kubeconfig",
     )
     with closing(docker.from_env()) as client:
-        node = client.containers.get(os.environ["ARMADA_ARGO_NODE"])
+        node = client.containers.get(node_name)
         bridge = client.networks.get(network.name)
         bridge.connect(node)
         try:
