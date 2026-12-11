@@ -151,18 +151,8 @@ def _pull_latest_images() -> None:
             logger.info(f"Successfully pulled {image}")
 
 
-def pytest_addoption(parser: pytest.Parser) -> None:
-    parser.addoption(
-        "--sara-argo",
-        action="store_true",
-        help="Require real Argo for opted-in SARA assertions",
-    )
-
-
 def _uses_argo(request: pytest.FixtureRequest) -> bool:
-    return request.config.getoption("--sara-argo") and bool(
-        request.node.get_closest_marker("sara_argo")
-    )
+    return request.node.get_closest_marker("sara_argo") is not None
 
 
 @pytest.fixture(scope="session")

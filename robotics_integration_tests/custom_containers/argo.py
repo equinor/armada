@@ -81,7 +81,7 @@ def _download_kind(destination: Path) -> None:
 @contextmanager
 def create_argo_cluster(test_id: str, tmp_path: Path) -> Iterator[tuple[Path, str]]:
     if shutil.which("kubectl") is None:
-        raise RuntimeError("The --sara-argo fixture requires kubectl on PATH")
+        raise RuntimeError("The SARA Argo fixture requires kubectl on PATH")
 
     cluster = f"armada-sara-{test_id}"
     with TemporaryDirectory(dir=tmp_path) as directory:
