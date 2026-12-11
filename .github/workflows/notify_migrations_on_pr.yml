@@ -11,6 +11,11 @@ on:
         description: "URL to the repository's migration documentation"
         required: true
         type: string
+      migrations_applied_message:
+        description: "Single-line note shown in the 'Migrations changes detected' comment about how migrations are applied after merge. Override when migrations are not applied by manually running a workflow (for example, by a deployment hook)."
+        required: false
+        type: string
+        default: ':mega: After this PR is merged, remember to apply the migrations to the Development database by manually running the "Run database migrations (Development)" workflow from the Actions tab.'
 
 permissions:
   contents: read
@@ -84,7 +89,7 @@ jobs:
           body: |
             :bell: Migrations changes detected :bell:
             :warning: If you rebase onto a branch that has new migrations, regenerate your own unmerged migrations.
-            :mega: After this PR is merged, remember to apply the migrations to the Development database by manually running the "Run database migrations (Development)" workflow from the Actions tab.
+            ${{ inputs.migrations_applied_message }}
 
       - name: Add label
         run: gh pr edit "$NUMBER" --add-label "database-change"
