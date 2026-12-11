@@ -31,6 +31,7 @@ def test_simple_mission_with_three_tags_is_successful(
     sign_in_to_flotilla,
     argo_environment: Argo | None,
 ) -> None:
+    assert argo_environment is not None, "This mission requires the SARA Argo fixture"
     armada: Armada = armada_with_robot_roster(ROSTER)
     backend_url: str = armada.flotilla_backend.backend_url
     robot: IsarRobot = armada.robots[ROSTER[0].name]
@@ -75,14 +76,13 @@ def test_simple_mission_with_three_tags_is_successful(
         "65-2015OH": ["Anonymize"],
     }
 
-    if argo_environment is not None:
-        assert_fencilla_results_and_artifacts(
-            armada,
-            argo_environment,
-            sara,
-            [
-                inspection_id
-                for inspection_id, record in records.items()
-                if record["tag"] in {"57-2030DC", "13-2036PT"}
-            ],
-        )
+    assert_fencilla_results_and_artifacts(
+        armada,
+        argo_environment,
+        sara,
+        [
+            inspection_id
+            for inspection_id, record in records.items()
+            if record["tag"] in {"57-2030DC", "13-2036PT"}
+        ],
+    )
