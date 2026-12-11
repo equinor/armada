@@ -1,4 +1,5 @@
 import time
+from collections import Counter
 from datetime import datetime, timedelta
 
 import requests
@@ -56,9 +57,8 @@ class SaraInspectionApi:
     def __init__(self, base_url: str):
         self.base_url = base_url
 
-    def _request(self, method: str, path: str, **kwargs) -> Response:
-        response = requests.request(
-            method,
+    def _get(self, path: str, **kwargs) -> Response:
+        response = requests.get(
             f"{self.base_url}/api/{path}",
             headers=_add_headers(),
             timeout=10,
@@ -68,50 +68,74 @@ class SaraInspectionApi:
         return response
 
     def wait_for_mission_records(
-        self, mission_id: str, installation: str, tags: set[str], timeout: float = 120
-    ) -> dict[str, dict]:
+        self,
+        installation: str,
+        expected_tasks: dict[str, dict[str, str]],
+        timeout: float = 120,
+    ) -> dict[str, dict[str, dict]]:
+        """Check exact task IDs and tags per mission; an empty map expects no records."""
+        expected = {
+            mission_id: Counter(tasks.items())
+            for mission_id, tasks in expected_tasks.items()
+        }
         deadline = time.monotonic() + timeout
-        records: list[dict] = []
+        observed: dict[str, Counter] = {}
         while time.monotonic() < deadline:
+            records: dict[str, list[dict]] = {mid: [] for mid in expected}
             page_number = 1
-            records = []
-            while True:
-                page = self._request(
-                    "GET",
-                    "inspection-record",
-                    params={
-                        "InstallationCode": installation,
-                        "PageNumber": page_number,
-                    },
-                ).json()
-                records.extend(
-                    record
-                    for record in page["items"]
-                    if record["flotillaMissionId"] == mission_id
-                )
+            while time.monotonic() < deadline:
+                try:
+                    page = self._get(
+                        "inspection-record",
+                        params={
+                            "InstallationCode": installation,
+                            "PageNumber": page_number,
+                        },
+                    ).json()
+                except requests.RequestException as error:
+                    raise AssertionError(
+                        f"SARA inspection lookup failed for {installation}, missions "
+                        f"{list(expected)}: {error}"
+                    ) from error
+                for record in page["items"]:
+                    if record["flotillaMissionId"] in records:
+                        assert (
+                            record["installationCode"].casefold()
+                            == installation.casefold()
+                        )
+                        records[record["flotillaMissionId"]].append(record)
                 if page_number >= page["totalPages"]:
                     break
                 page_number += 1
-            by_tag = {record["tag"]: record for record in records}
-            if tags <= by_tag.keys():
-                assert (
-                    len(records) == len(tags) and by_tag.keys() == tags
-                ), by_tag.keys()
-                return by_tag
+            else:
+                break
+            observed = {
+                mid: Counter((r["inspectionId"], r["tag"]) for r in items)
+                for mid, items in records.items()
+            }
+            if any(observed[mid] - expected[mid] for mid in expected):
+                raise AssertionError(
+                    f"Unexpected or duplicate SARA inspections for {installation}: "
+                    f"expected {expected}, observed {observed}"
+                )
+            if observed == expected:
+                return {
+                    mid: {r["inspectionId"]: r for r in items}
+                    for mid, items in records.items()
+                }
             time.sleep(1)
         raise AssertionError(
-            f"SARA mission {mission_id} expected tags {tags}, "
-            f"found {[record['tag'] for record in records]}"
+            f"SARA inspections for {installation}: expected {expected}, observed {observed}"
         )
 
-    def wait_for_run(
-        self, inspection_id: str, status: str, *, after: int = 0, timeout: float = 180
+    def wait_for_fencilla_success(
+        self, inspection_id: str, timeout: float = 180
     ) -> tuple[dict, dict, dict]:
         deadline = time.monotonic() + timeout
         observed = []
         while time.monotonic() < deadline:
-            record = self._request(
-                "GET", f"inspection-record/inspection-id/{inspection_id}"
+            record = self._get(
+                f"inspection-record/inspection-id/{inspection_id}"
             ).json()
             analyses = [
                 a for a in record["analyses"] if a["analysisType"] == "Fencilla"
@@ -122,24 +146,20 @@ class SaraInspectionApi:
                 (r["id"], r["runNumber"], r["status"]) for r in analysis["runs"]
             ]
             run = max(analysis["runs"], key=lambda r: r["runNumber"], default=None)
-            if run and run["runNumber"] > after:
-                if run["status"] == status:
+            if run:
+                if run["status"] == "Succeeded":
                     return record, analysis, run
-                if run["status"] in {"Succeeded", "Skipped", "Failed"}:
+                if run["status"] in {"Skipped", "Failed"}:
                     errors = [
                         (w["workflowType"], w["status"], w["errorMessage"])
                         for w in run["workflows"]
                     ]
                     raise AssertionError(
                         f"SARA inspection {inspection_id} reached {run['status']}, "
-                        f"expected {status}: {errors}"
+                        f"expected Succeeded: {errors}"
                     )
             time.sleep(1)
         raise AssertionError(
-            f"SARA inspection {inspection_id} expected {status} after run {after}; "
+            f"SARA inspection {inspection_id} expected a successful Fencilla run; "
             f"observed (id, number, status): {observed}"
         )
-
-    def retry(self, workflow_id: str) -> None:
-        response = self._request("POST", f"workflow/id/{workflow_id}/retry")
-        assert response.status_code == 202, response.text

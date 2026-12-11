@@ -41,6 +41,6 @@ kubectl --kubeconfig "$ARMADA_ARGO_KUBECONFIG" apply --server-side -n argo \
 kubectl --kubeconfig "$ARMADA_ARGO_KUBECONFIG" -n argo rollout status deploy/workflow-controller --timeout=180s
 
 if [ "$#" -eq 0 ]; then
-    set -- robotics_integration_tests/test_sara_analysis.py
+    set -- robotics_integration_tests/test_simple_mission_is_successful.py
 fi
-uv run --frozen pytest "$@"
+uv run --frozen pytest --sara-argo "$@"

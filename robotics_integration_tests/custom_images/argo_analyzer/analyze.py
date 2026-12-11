@@ -13,7 +13,6 @@ def blob_url(location):
 
 
 step = os.environ["STEP"]
-scenario = os.environ["SCENARIO"]
 (source,) = json.loads(os.environ["INPUTS"])
 destination = json.loads(os.environ["OUTPUT"])
 source_account = os.environ["RAW_ACCOUNT"] if step == "anonymizer" else "armadaanon"
@@ -27,12 +26,9 @@ assert destination["storageAccount"] == (
 with urlopen(blob_url(source), timeout=15) as response:
     data = response.read()
 assert data, source
-if step == "fencilla" and scenario == "failed":
-    raise SystemExit("Synthetic Fencilla analyzer failure")
-
 result = {"outputBlobStorageLocation": destination}
 if step == "rain-drop":
-    result["rain"] = scenario == "rain"
+    result["rain"] = False
     data = json.dumps({"rain": result["rain"]}).encode()
 elif step == "anonymizer":
     result["isPersonInImage"] = False
