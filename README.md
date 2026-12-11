@@ -147,7 +147,7 @@ The suite needs no secrets and no `.env`. Authentication runs against a local Ke
 the MQTT credentials are generated per run. The service images are public ghcr.io packages, so
 no registry login is needed either.
 
-With Docker running and `kubectl` on `PATH`, run the full suite with:
+With Docker running and `kubectl` and `helm` on `PATH`, run the full suite with:
 
 ```bash
 uv run pytest -s .
@@ -188,15 +188,19 @@ uv run pytest -s -n auto --ignore=robotics_integration_tests/unit robotics_integ
 
 ### SARA analysis tests
 
-From the repository root, with Docker running and `kubectl` on `PATH`:
+From the repository root, with Docker running and `kubectl` and `helm` on `PATH`:
 
 ```bash
 uv run --frozen pytest robotics_integration_tests/test_simple_mission_is_successful.py
 ```
 
 The successful three-tag mission always verifies completed SARA analysis.
-Pytest starts a disposable kind cluster with a pinned Argo controller only
-when that mission runs. The fixture uses its own kubeconfig, not your current
+Pytest starts a disposable kind cluster only when that mission runs. It
+installs Argo from the pinned Helm chart in the
+[fixture's Kustomize overlay](robotics_integration_tests/custom_containers/argo_install/kustomization.yaml).
+Armada's existing Trivy workflow renders the same overlay and uploads
+configuration findings to GitHub code scanning. This is not a container-image
+or binary vulnerability scan. The fixture uses its own kubeconfig, not your current
 Kubernetes context, and deletes the cluster after the test. To run without
 Kubernetes, select tests with `-m "not sara_argo"` to exclude this mission.
 The SARA image and migration ref must correspond, just as in the other
@@ -219,7 +223,7 @@ To close that gap, build the images from your local working copies:
 
 ```bash
 scripts/build_local_images.sh           # build and verify
-scripts/build_local_images.sh --run     # ... and run the full integration suite (requires kubectl)
+scripts/build_local_images.sh --run     # ... and run the full suite (requires kubectl and helm)
 ```
 
 The script expects the sibling checkouts of the superrepo (`../isar`, `../isar-robot`,
