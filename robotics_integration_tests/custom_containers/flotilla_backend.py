@@ -1,5 +1,10 @@
+from pathlib import Path
+
 from docker.models.networks import Network
 
+from robotics_integration_tests.custom_containers.gateway import (
+    trust_gateway_certificate,
+)
 from robotics_integration_tests.custom_containers.keycloak import Keycloak
 from robotics_integration_tests.custom_containers.stream_logging_docker_container import (
     StreamLoggingDockerContainer,
@@ -27,6 +32,7 @@ class FlotillaBackend:
 def create_flotilla_backend_container(
     network: Network,
     keycloak: Keycloak,
+    ca_certificate_file: Path,
     database_connection_string: str,
     teams_notification_webhook_url: str,
     mqtt_credentials: MqttCredentials,
@@ -48,7 +54,7 @@ def create_flotilla_backend_container(
         .with_env("Mqtt__Password", mqtt_credentials.passwords["flotilla"])
         .with_env("ASPNETCORE_ENVIRONMENT", settings.ASPNETCORE_ENVIRONMENT)
         .with_env("Authentication__Provider", "Oidc")
-        .with_env("AzureAd__Authority", keycloak.internal_url)
+        .with_env("AzureAd__Authority", keycloak.issuer_url)
         .with_env("AzureAd__ClientId", settings.FLOTILLA_AUDIENCE)
         .with_env("AzureAd__ClientSecret", settings.FLOTILLA_CLIENT_SECRET)
         # One scope per downstream API: two audience mappers make Keycloak emit
@@ -57,6 +63,8 @@ def create_flotilla_backend_container(
         .with_env("SARA__BaseUrl", f"http://{settings.SARA_ALIAS}:{settings.SARA_PORT}/")
         .with_env("SARA__Scopes__0", settings.SARA_SCOPE)
         # Both are on in flotilla's base appsettings.json.
+        # The frontend's origin, as the deployed appsettings list theirs.
+        .with_env("AllowedOrigins__0", f"https://{settings.FLOTILLA_HOSTNAME}")
         .with_env("KeyVault__UseKeyVault", "false")
         .with_env("Redis__UseRedis", "false")
         .with_env("Database__PostgreSqlConnectionString", database_connection_string)
@@ -65,4 +73,4 @@ def create_flotilla_backend_container(
         .with_env("TeamsNotification__Destinations__Feedback__WebhookUrl", teams_notification_webhook_url)
     )
 
-    return container
+    return trust_gateway_certificate(container, ca_certificate_file)

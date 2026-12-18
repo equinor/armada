@@ -58,6 +58,29 @@ that holds it:
 | `integration-tests-no-role` | none |
 | `flotilla-test` | used by Flotilla for its downstream ISAR/SARA calls |
 
+The frontend signs users in through the public client `flotilla-frontend-test`, with the
+authorization code flow and PKCE. The people are users of the realm, each with the username as
+password:
+
+| User | Roles |
+| --- | --- |
+| `operator-hua` | `Role.User.HUA` — operates the robots on Huldra |
+| `operator-kaa` | `Role.User.KAA` — operates the robots on Kårstø, and sees nothing of Huldra |
+| `readonly-hua` | `Role.ReadOnly.HUA` — sees Huldra, but may not operate its robots |
+| `dev` | every role, for running the services locally |
+
+Three things in the realm exist for MSAL, which the frontend signs in with:
+
+- `flotilla-api` and `sara-api` are *default* scopes of the frontend's client. Entra lets a
+  session ask for a token for a second API later; Keycloak only narrows a session's scopes on
+  refresh, never widens them. A user's token therefore carries both audiences, as an array.
+  That is the one exception to the rule above, and is harmless: the frontend calls Flotilla
+  and SARA, which accept an array, and never ISAR, which does not.
+- MSAL asks for `offline_access` on every login, which Keycloak only grants to a user holding
+  the `offline_access` role. The users hold it for that reason alone.
+- `profile` and `email` are declared in the realm file, because importing a realm that lists
+  its own client scopes leaves out Keycloak's built-in ones.
+
 Three protocol mappers exist only to satisfy `fastapi-azure-auth`'s Entra-shaped token model,
 which ISAR uses: a hardcoded `ver`, a hardcoded `nbf` (Keycloak emits none, the library requires
 it) and a flat `roles` claim, since the default nested `realm_access.roles` maps to neither
@@ -178,6 +201,7 @@ To run the dev lane, the same combination CI uses for a push to `main`:
 ```bash
 export REGISTRY=ghcr.io/equinor
 FLOTILLA_BACKEND_IMAGE=$REGISTRY/flotilla-backend:dev \
+FLOTILLA_FRONTEND_IMAGE=$REGISTRY/flotilla-frontend:dev \
 FLOTILLA_BROKER_IMAGE=$REGISTRY/flotilla-broker:dev \
 ISAR_ROBOT_IMAGE=$REGISTRY/isar-robot:dev \
 SARA_IMAGE=$REGISTRY/sara:dev \
@@ -188,7 +212,8 @@ uv run pytest -s -n auto --ignore=robotics_integration_tests/unit robotics_integ
 
 ### Running against locally built images
 
-By default the tests pull `ghcr.io/equinor/{flotilla-backend,flotilla-broker,sara,isar-robot}`. A change that
+By default the tests pull
+`ghcr.io/equinor/{flotilla-backend,flotilla-frontend,flotilla-broker,sara,isar-robot}`. A change that
 spans armada *and* one of those services therefore cannot be verified until the service change
 is merged and an image published — even though the armada side is what proves the service side
 works.
@@ -220,4 +245,9 @@ Two things worth knowing:
 - `isar-robot`'s `uv.lock` pins `isar` from PyPI, so the locally built `isar` wheel is installed
   over the released one.
 
-The mosquitto broker and Keycloak are always the published images.
+The gateway and Keycloak are always the published images.
+
+The frontend image must take its authority from `VITE_AUTH_AUTHORITY`, or it would sign in at
+Entra ID whatever it is given. It only does so when `VITE_ENVIRONMENT` is `Local` or
+`IntegrationTest`, which the fixture sets to the same value as `ASPNETCORE_ENVIRONMENT`. The fixture checks this and fails with that message rather than
+letting every test time out at a Microsoft login page.

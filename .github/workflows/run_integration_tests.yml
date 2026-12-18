@@ -55,6 +55,7 @@ env:
   # These are repository paths within the registry, not complete image refs.
   REGISTRY: ghcr.io
   FLOTILLA_BACKEND_REPOSITORY: equinor/flotilla-backend
+  FLOTILLA_FRONTEND_REPOSITORY: equinor/flotilla-frontend
   FLOTILLA_BROKER_REPOSITORY: equinor/flotilla-broker
   ISAR_ROBOT_REPOSITORY: equinor/isar-robot
   SARA_REPOSITORY: equinor/sara
@@ -94,6 +95,7 @@ jobs:
           {
             echo "registry=${REGISTRY}"
             echo "flotilla_backend=${REGISTRY}/${{ env.FLOTILLA_BACKEND_REPOSITORY }}:${TAG}"
+            echo "flotilla_frontend=${REGISTRY}/${{ env.FLOTILLA_FRONTEND_REPOSITORY }}:${TAG}"
             echo "flotilla_broker=${REGISTRY}/${{ env.FLOTILLA_BROKER_REPOSITORY }}:${TAG}"
             echo "isar_robot=${REGISTRY}/${{ env.ISAR_ROBOT_REPOSITORY }}:${TAG}"
             echo "sara=${SARA_IMAGE_OVERRIDE:-${REGISTRY}/${SARA_REPOSITORY}:${TAG}}"
@@ -124,6 +126,7 @@ jobs:
         working-directory: integration-tests
         env:
           FLOTILLA_BACKEND_IMAGE: ${{ steps.images.outputs.flotilla_backend }}
+          FLOTILLA_FRONTEND_IMAGE: ${{ steps.images.outputs.flotilla_frontend }}
           FLOTILLA_BROKER_IMAGE: ${{ steps.images.outputs.flotilla_broker }}
           POSTGRESQL_IMAGE: ${{ steps.images.outputs.postgres }}
           ISAR_ROBOT_IMAGE: ${{ steps.images.outputs.isar_robot }}

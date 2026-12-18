@@ -2,9 +2,13 @@ import json
 import re
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
 
 from docker.models.networks import Network
 
+from robotics_integration_tests.custom_containers.gateway import (
+    trust_gateway_certificate,
+)
 from robotics_integration_tests.custom_containers.stream_logging_docker_container import (
     StreamLoggingDockerContainer,
 )
@@ -79,6 +83,7 @@ class RobotConfig:
 def create_isar_robot_container(
     network: Network,
     openid_config_url: str,
+    ca_certificate_file: Path,
     mqtt_credentials: MqttCredentials,
     config: RobotConfig,
     image: str,
@@ -174,4 +179,4 @@ def create_isar_robot_container(
         )
     )
 
-    return container
+    return trust_gateway_certificate(container, ca_certificate_file)
