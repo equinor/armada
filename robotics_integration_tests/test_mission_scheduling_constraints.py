@@ -4,8 +4,9 @@ from typing import Dict
 from robotics_integration_tests.armada import Armada
 from robotics_integration_tests.custom_containers.isar import IsarRobot, RobotConfig
 from robotics_integration_tests.utilities.flotilla_backend_api import (
+    create_dummy_mission,
     get_mission_run_by_id,
-    schedule_dummy_mission,
+    schedule_mission_over_api,
     wait_for_all_mission_run_statuses,
     wait_for_mission_run_status,
 )
@@ -19,13 +20,19 @@ def test_missions_for_one_robot_run_in_queue_order(armada_with_robot_roster) -> 
     robot: IsarRobot = armada.robots[ROSTER[0].name]
     backend_url = armada.flotilla_backend.backend_url
 
-    first_run: Dict = schedule_dummy_mission(backend_url, robot)
+    mission = create_dummy_mission(backend_url, robot.installation_code)
+    first_run: Dict = schedule_mission_over_api(
+        backend_url, robot.robot_id, mission["id"]
+    )
     first_id: str = first_run["id"]
     wait_for_mission_run_status(
         backend_url, first_id, "Ongoing", timeout=TIMEOUT_SECONDS
     )
 
-    second_run: Dict = schedule_dummy_mission(backend_url, robot)
+    mission = create_dummy_mission(backend_url, robot.installation_code)
+    second_run: Dict = schedule_mission_over_api(
+        backend_url, robot.robot_id, mission["id"]
+    )
     second_id: str = second_run["id"]
     assert first_id != second_id
     queued_run = get_mission_run_by_id(backend_url, second_id)
