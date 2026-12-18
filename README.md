@@ -63,6 +63,23 @@ talks to each service on its mapped port, for seeding data, minting tokens and a
 what the backend recorded; only the browser and the unauthorised probes are held to the
 gateway. And ISAR is not routed through the gateway, as it is not when deployed.
 
+Not everything is a click. The frontend has no page for creating a plant or a mission
+definition, so those are seeded over the API. It does not offer a robot whose return home is
+paused when scheduling a mission, so that one mission is scheduled over the API. And it only
+pushes live updates to users who may operate a plant, so a user with read access reloads the
+page to see a change.
+
+### Page objects and selectors
+`robotics_integration_tests/ui/flotilla.py` holds what a user can do. Every action is checked
+against the request the frontend sent for it, because the frontend shows a refused request as
+a banner at most. Elements are found by `data-testid`, never by text, which is translated; the
+robot and mission status elements carry their status in `data-status`.
+
+Browser tests call `create_dummy_mission` to create a definition via the API, then
+`operator.schedule_mission(mission, robot)` to schedule it in the browser. The browser
+doesn't return a run ID, so `wait_for_mission_run_of_mission` looks up the run via the API
+using the definition ID.
+
 ### When a browser test fails
 Run with a trace, which records every step with a snapshot of the page:
 
@@ -89,7 +106,11 @@ and the test process mints its own from the same issuer.
 
 No app registrations, tenant or client secrets are needed. The fixtures assert that each service
 rejects unauthenticated callers before any test runs, and the mission tests attempt unauthorised
-interference mid-flight and then assert the mission completed unaffected.
+interference mid-flight and then assert the mission completed unaffected. The interference is
+attempted both ways: in the frontend, by a signed-in user without the role to operate the
+plant, and straight at the API through the gateway, without a token, with a token for another
+service, with too low a role, and with that user's own token taken out of the browser. ISAR is
+probed on its own port, as by a caller already inside the cluster.
 
 Robots register themselves, as they do in the deployed environments: once the installation
 has been seeded, each ISAR instance announces itself over MQTT and Flotilla creates the robot
