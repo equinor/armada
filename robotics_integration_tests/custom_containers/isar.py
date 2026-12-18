@@ -63,7 +63,6 @@ class RobotConfig:
     return_home_retry_limit: int = 1
     task_duration_in_seconds: float = 5.0
     initial_battery_level: float = 75.0
-    return_home_delay_in_seconds: int = 10
     # Robots discharge while away from home, and a long test can drift past
     # ISAR's default 25 % and divert into recharging. Robots that are about
     # battery set their own threshold.
@@ -71,6 +70,9 @@ class RobotConfig:
     battery_recharge_threshold: float = 80.0
     battery_publish_interval_in_seconds: float = 2.0
     battery_poll_interval_in_seconds: float = 5.0
+    # ISAR acts on the last status it polled when it is in UnknownStatus, so
+    # this is how stale its view of the robot can be.
+    status_poll_interval_in_seconds: float = 5.0
     plant: Plant = HULDRA
 
     @property
@@ -161,7 +163,6 @@ def create_isar_robot_container(
             "ROBOT_MISSION_SIMULATION_TASK_DURATION", config.task_duration_in_seconds
         )
         .with_env("ROBOT_INITIAL_BATTERY_LEVEL", config.initial_battery_level)
-        .with_env("ISAR_RETURN_HOME_DELAY", config.return_home_delay_in_seconds)
         .with_env(
             "ISAR_ROBOT_MISSION_BATTERY_START_THRESHOLD",
             config.mission_battery_start_threshold,
@@ -176,6 +177,10 @@ def create_isar_robot_container(
         .with_env(
             "ISAR_ROBOT_API_BATTERY_POLL_INTERVAL",
             config.battery_poll_interval_in_seconds,
+        )
+        .with_env(
+            "ISAR_ROBOT_API_STATUS_POLL_INTERVAL",
+            config.status_poll_interval_in_seconds,
         )
     )
 

@@ -18,17 +18,15 @@ from robotics_integration_tests.utilities.flotilla_backend_api import (
 )
 
 TASK_DURATION_THAT_LEAVES_TIME_TO_INTERFERE_SECONDS = 15.0
-PROMPT_RETURN_HOME_DELAY_SECONDS = 5
 TIMEOUT_SECONDS = 240
 
 MISSION_WHILE_RETURNING_HOME = "MissionWhileReturningHome"
 MISSION_WHILE_RETURN_HOME_PAUSED = "MissionWhileReturnHomePaused"
 
-# Both robots are acted on in the same window, so they share these.
+# Both robots are acted on in the same window, so they share this.
 _robot_with_time_to_interfere = partial(
     RobotConfig,
     task_duration_in_seconds=TASK_DURATION_THAT_LEAVES_TIME_TO_INTERFERE_SECONDS,
-    return_home_delay_in_seconds=PROMPT_RETURN_HOME_DELAY_SECONDS,
 )
 
 ROSTER = [
@@ -51,9 +49,9 @@ def test_new_mission_supersedes_a_running_and_a_paused_return_home(
     returning: IsarRobot = armada.robots[MISSION_WHILE_RETURNING_HOME]
     paused: IsarRobot = armada.robots[MISSION_WHILE_RETURN_HOME_PAUSED]
 
-    # ISAR starts the return home itself once the return-home delay has passed
-    # after a mission. A robot that is already home has nothing to return
-    # from, which is why these two are given a mission first.
+    # ISAR starts the return home itself as soon as a mission ends. A robot
+    # that is already home has nothing to return from, which is why these two
+    # are given a mission first.
     operator: FlotillaUser = sign_in_to_flotilla(HULDRA_OPERATOR)
     for robot in (returning, paused):
         mission = create_dummy_mission(backend_url, robot.installation_code)

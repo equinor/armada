@@ -1,3 +1,4 @@
+import time
 from typing import Dict
 
 from robotics_integration_tests.armada import Armada
@@ -19,6 +20,12 @@ from robotics_integration_tests.utilities.flotilla_backend_api import (
 TASK_DURATION_THAT_LEAVES_TIME_TO_INTERFERE_SECONDS = 15.0
 TIMEOUT_SECONDS = 240
 
+# On release from maintenance ISAR acts on the robot status it polled last.
+# One that still says the robot is busy with the mission that maintenance
+# stopped makes ISAR call for intervention instead of sending the robot home.
+STATUS_POLL_INTERVAL_SECONDS = 1.0
+SECONDS_FOR_ISAR_TO_SEE_THAT_THE_MISSION_HAS_STOPPED = 2 * STATUS_POLL_INTERVAL_SECONDS
+
 MAINTENANCE_WHILE_IDLE = "MaintenanceWhileIdle"
 MAINTENANCE_DURING_MISSION = "MaintenanceDuringMission"
 
@@ -32,6 +39,7 @@ ROSTER = [
     RobotConfig(
         name=MAINTENANCE_DURING_MISSION,
         task_duration_in_seconds=TASK_DURATION_THAT_LEAVES_TIME_TO_INTERFERE_SECONDS,
+        status_poll_interval_in_seconds=STATUS_POLL_INTERVAL_SECONDS,
     ),
 ]
 
@@ -76,6 +84,8 @@ def test_maintenance_mode_while_idle_and_during_mission(
     )
     # Maintenance -> UnknownStatus -> Home
     operator.release_maintenance_mode(idle)
+    time.sleep(SECONDS_FOR_ISAR_TO_SEE_THAT_THE_MISSION_HAS_STOPPED)
+    # Maintenance -> UnknownStatus -> AwaitNextMission -> ReturningHome -> Home
     operator.release_maintenance_mode(on_mission)
 
     wait_for_all_robot_statuses(
