@@ -135,4 +135,17 @@ jobs:
           GIT_REPOSITORY_FOR_MIGRATIONS_REF: ${{ steps.images.outputs.git_ref }}
           SARA_GIT_REPOSITORY_FOR_MIGRATIONS_REF: ${{ steps.images.outputs.sara_git_ref }}
 
-        run: uv run --frozen pytest -s -n auto --ignore=robotics_integration_tests/unit robotics_integration_tests
+        run: >-
+          uv run --frozen pytest -s -n auto
+          --tracing retain-on-failure --screenshot only-on-failure
+          --ignore=robotics_integration_tests/unit robotics_integration_tests
+
+      # A trace replays what the browser showed and did, step by step:
+      # `playwright show-trace trace.zip`, or drop it on trace.playwright.dev.
+      - name: Upload browser traces of failed tests
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 #v7
+        with:
+          name: browser-traces
+          path: integration-tests/test-results
+          if-no-files-found: ignore

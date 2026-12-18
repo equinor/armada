@@ -8,7 +8,7 @@ from datetime import datetime
 from functools import partial
 from itertools import permutations
 from pathlib import Path
-from typing import Dict, List, NamedTuple
+from typing import Callable, Dict, Generator, List, NamedTuple
 
 # Disable the testcontainers Reaper (Ryuk) before any testcontainers import.
 # Ryuk is started lazily on the first container.start() call and queries its
@@ -21,6 +21,7 @@ os.environ.setdefault("TESTCONTAINERS_RYUK_DISABLED", "true")
 import pytest
 import requests
 from loguru import logger
+from playwright.sync_api import Browser, BrowserContext, BrowserType
 from testcontainers.core.container import DockerContainer
 from testcontainers.core.network import Network
 
@@ -32,6 +33,10 @@ from robotics_integration_tests.custom_containers.azurite import (
     wait_for_azurite_blob_service,
     ArmadaStorage,
     AzuriteStorageContainer,
+)
+from robotics_integration_tests.custom_containers.browser import (
+    SERVER_PORT,
+    create_browser_container,
 )
 from robotics_integration_tests.custom_containers.flotilla_backend import (
     create_flotilla_backend_container,
@@ -48,7 +53,9 @@ from robotics_integration_tests.custom_containers.gateway import (
 )
 from robotics_integration_tests.custom_containers.isar import (
     create_isar_robot_container,
+    HULDRA,
     IsarRobot,
+    Plant,
     RobotConfig,
 )
 from robotics_integration_tests.custom_containers.migrations_runner import (
@@ -81,6 +88,8 @@ from robotics_integration_tests.custom_containers.stream_logging_docker_containe
     StreamLoggingDockerContainer,
 )
 from robotics_integration_tests.settings.settings import settings
+from robotics_integration_tests.ui.flotilla import FlotillaUser
+from robotics_integration_tests.ui.users import User
 from robotics_integration_tests.utilities.certificates import CertificateAuthority
 from robotics_integration_tests.utilities.mqtt_credentials import (
     MqttCredentials,
@@ -689,6 +698,67 @@ def armada_with_robot_roster(armada_without_robots: Armada):
             return _start_robot_roster(armada_without_robots, roster, stack)
 
         yield _start
+
+
+@pytest.fixture
+def browser(
+    browser_type: BrowserType,
+    browser_type_launch_args: Dict,
+    internet: Network,
+    gateway: Gateway,
+    tmp_path: Path,
+    test_id: str,
+) -> Generator[Browser, None, None]:
+    """A browser in a container outside the stack's network, as a user's machine is.
+
+    Replaces pytest-playwright's browser on the host: this one resolves the public
+    hostnames to the gateway and can reach nothing else of the stack.
+    """
+    if browser_type_launch_args.get("headless") is False:
+        raise pytest.UsageError(
+            "--headed is not available: the browser runs in a container without a "
+            "display. Use --tracing, --screenshot or --video instead."
+        )
+
+    container, user_browser = create_browser_container(
+        network=internet,
+        gateway=gateway,
+        configuration_directory=tmp_path / "browser",
+        test_id=test_id,
+    )
+    with container:
+        wait_for_port_mapping_to_be_available(container=container, port=SERVER_PORT)
+        browser: Browser = user_browser.connect(
+            browser_type, slow_mo=browser_type_launch_args.get("slow_mo")
+        )
+        yield browser
+        browser.close()
+
+
+@pytest.fixture
+def sign_in_to_flotilla(
+    new_context: Callable[..., BrowserContext], flotilla_frontend: FlotillaFrontend
+) -> Callable[..., FlotillaUser]:
+    """Factory signing a user in to Flotilla in a browser context of their own.
+
+    Each call is a separate person at a separate machine: nothing is shared
+    between the contexts.
+    """
+
+    def _sign_in(
+        user: User, plant: Plant = HULDRA, may_operate: bool = True
+    ) -> FlotillaUser:
+        flotilla_user = FlotillaUser(
+            page=new_context().new_page(),
+            user=user,
+            flotilla_url=flotilla_frontend.url,
+            plant=plant,
+            may_operate=may_operate,
+        )
+        flotilla_user.open_plant()
+        return flotilla_user
+
+    return _sign_in
 
 
 def wait_for_frontend_to_be_served(gateway: Gateway, timeout: int = 60) -> None:
