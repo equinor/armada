@@ -6,6 +6,7 @@ The integration tests shall replicate normal operation and error situations that
 
 The following components are currently included in the integration tests:
 
+- [Flotilla Frontend](https://github.com/equinor/flotilla/tree/main/frontend) (React), operated in a real browser
 - [Flotilla Backend](https://github.com/equinor/flotilla/tree/main/backend) (C#)
 - [Flotilla Broker](https://github.com/equinor/flotilla/tree/main/broker) (mosquitto mqtt broker)
 - PostgreSQL database
@@ -13,6 +14,70 @@ The following components are currently included in the integration tests:
 - [ISAR Robot](https://github.com/equinor/isar-robot) (your friendly neighbourhood mocked robot which provides the answers you need)
 - [SARA](https://github.com/equinor/sara) (storage and analysis of robot acquired data)
 - A local Keycloak realm (see [Authentication](#authentication))
+- A gateway, the one entry point for browsers (see [The operator and the gateway](#the-operator-and-the-gateway))
+
+## The operator and the gateway
+What an operator does in a test, they do in the Flotilla frontend: scheduling a mission,
+pausing, resuming and stopping it, maintenance mode, and sending the robots of a plant to
+dock. A browser in a container of its own, driven by [Playwright](https://playwright.dev/python/),
+is signed in as a user of the realm and clicks the same controls a person would.
+
+The topology follows the deployed environments, as described by the Gateway API routes in
+[robotics-infrastructure](https://github.com/equinor/robotics-infrastructure):
+
+```
+ "internet" network of one test         Docker network of one test
+ ┌──────────────────────┐   443   ┌─────────────────────────────────────────────┐
+ │ Microsoft Edge       │────────▶│ gateway (Envoy, TLS)                        │
+ │  one context per user│         │  flotilla.armada.test/      → frontend:3001 │
+ └──────────────────────┘         │  flotilla.armada.test/api/* → backend:8000  │
+                                  │  sara.armada.test/          → sara:8100     │
+                                  │  login.armada.test/         → keycloak:8080 │
+                                  │                                             │
+                                  │ backend, sara, isar ─https─▶ login.armada.test
+                                  └─────────────────────────────────────────────┘
+```
+
+- **The gateway** is Envoy, which is what Istio's gateway is, with the deployed routes written
+  out statically: the frontend at the root of the Flotilla hostname, the backend under `/api`
+  with the prefix stripped, and SARA on a hostname of its own. It
+  terminates TLS with a certificate from an authority generated for the test.
+- **The frontend** is the deployed nginx image, given the `VITE_*` variables of the deployed
+  frontend patch with the gateway's hostnames in them.
+- **Users are outside the Docker network**, as they are outside the cluster. Microsoft Edge Stable runs in
+  a container on a second network, which it shares with the gateway and nothing else. The
+  three hostnames resolve to the gateway there, on port 443, and no service can be reached
+  around it. The gateway's certificate is accepted by its public key, in place of a publicly
+  trusted one. The tests drive the browser over Playwright's websocket, so nothing is
+  installed on the test host; the image is built from
+  `robotics_integration_tests/custom_images/browser` for the Playwright version in `uv.lock`.
+  Playwright uses its Chromium driver with the `msedge` channel. The Edge container runs on
+  `linux/amd64`, so Docker needs amd64 emulation on Apple Silicon.
+  A browser context is one person: tests with several users give each a context of their own.
+- **Keycloak is behind the gateway too**, where Entra ID is a public service. Browsers and
+  services use the one issuer URL, `https://login.armada.test/realms/robotics`, and the
+  services trust the test's authority through `SSL_CERT_FILE`.
+
+Two things differ from the deployed environments on purpose. The test process itself still
+talks to each service on its mapped port, for seeding data, minting tokens and asserting on
+what the backend recorded; only the browser and the unauthorised probes are held to the
+gateway. And ISAR is not routed through the gateway, as it is not when deployed.
+
+### When a browser test fails
+Run with a trace, which records every step with a snapshot of the page:
+
+```bash
+uv run pytest -s --tracing retain-on-failure robotics_integration_tests/test_operator_stops_mission.py
+uv run playwright show-trace test-results/<test>/trace.zip
+```
+
+`show-trace` opens the trace in a browser on your machine, which
+`uv run playwright install chromium` installs. Dropping the file on
+[trace.playwright.dev](https://trace.playwright.dev) needs neither.
+
+The browser's container has no display, so `--headed` is refused. `--screenshot only-on-failure`
+and `--video retain-on-failure` record what it showed. CI uploads the traces of failed tests
+as the `browser-traces` artifact.
 
 ## Authentication
 The tests run with authentication **enabled and genuinely exercised**, but without Microsoft

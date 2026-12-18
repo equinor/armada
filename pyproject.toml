@@ -16,7 +16,8 @@ dependencies = [
     "loguru",
     "python-dotenv",
     "requests",
-    "cryptography"
+    "cryptography",
+    "pytest-playwright"
 ]
 
 [project.optional-dependencies]
