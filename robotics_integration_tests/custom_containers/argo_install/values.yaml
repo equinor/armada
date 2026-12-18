@@ -1,0 +1,4 @@
+crds:
+  full: false
+server:
+  enabled: false

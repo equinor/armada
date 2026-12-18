@@ -8,6 +8,11 @@ on:
         required: false
         type: string
         default: ""
+      kustomize_overlay:
+        description: "Optional Kustomize overlay to render with Helm before scanning"
+        required: false
+        type: string
+        default: ""
 
 # Permissions must be provided from calling workflow
 permissions:
@@ -30,6 +35,15 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7
         with:
           persist-credentials: false
+
+      - name: Render Kubernetes manifests for scanning
+        if: inputs.kustomize_overlay != ''
+        env:
+          KUSTOMIZE_OVERLAY: ${{ inputs.kustomize_overlay }}
+        run: |
+          overlay="$(mktemp -d "$RUNNER_TEMP/kustomize-overlay.XXXXXX")"
+          cp -R "$KUSTOMIZE_OVERLAY/." "$overlay"
+          kubectl kustomize --enable-helm "$overlay" > "$KUSTOMIZE_OVERLAY/rendered.yaml"
 
       - name: Run Trivy vulnerability scanner
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
