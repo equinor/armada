@@ -22,24 +22,20 @@ from robotics_integration_tests.utilities.flotilla_backend_api import (
 
 TIMEOUT_SECONDS = 240
 
-# Lockdown is triggered once the idle robot is away from home and the other
-# has tasks left. These durations make the two overlap for about 25 seconds.
-SHORT_TASK_DURATION_SECONDS = 5.0
+# ISAR sends a robot home as soon as its mission ends. Lockdown is triggered
+# once one robot is on its way home and the other has tasks left. A simulated
+# return home lasts about one task duration, and these durations make the two
+# overlap for about 20 seconds.
+SHORT_TASK_DURATION_SECONDS = 10.0
 TASK_DURATION_THAT_OUTLASTS_THE_SHORT_MISSION_SECONDS = 25.0
 
-# The robot is Available for this long after its positioning mission, which is
-# the window for the test to trigger lockdown before ISAR sends the robot home.
-RETURN_HOME_DELAY_THAT_LETS_THE_TEST_GO_FIRST_SECONDS = 30
-
-# A simulated return home lasts about one task duration, which is the window
-# for the test to pause it.
+# The window for the test to pause a return home.
 TASK_DURATION_THAT_LEAVES_TIME_TO_PAUSE_RETURN_HOME_SECONDS = 15.0
-PROMPT_RETURN_HOME_DELAY_SECONDS = 5
 
 LOCKED_DOWN_PLANT = KAARSTO
 OTHER_PLANT = HULDRA
 
-LOCKDOWN_WHILE_IDLE = "LockdownWhileIdle"
+LOCKDOWN_WHILE_RETURNING_HOME = "LockdownWhileReturningHome"
 LOCKDOWN_DURING_MISSION = "LockdownDuringMission"
 LOCKDOWN_WHILE_RETURN_HOME_PAUSED = "LockdownWhileReturnHomePaused"
 BYSTANDER_ON_ANOTHER_PLANT = "BystanderOnAnotherPlant"
@@ -48,9 +44,8 @@ LOCKED_DOWN_ROBOTS = [
     # A robot that is already home enters Lockdown directly, so this one is
     # sent away first.
     RobotConfig(
-        name=LOCKDOWN_WHILE_IDLE,
+        name=LOCKDOWN_WHILE_RETURNING_HOME,
         task_duration_in_seconds=SHORT_TASK_DURATION_SECONDS,
-        return_home_delay_in_seconds=RETURN_HOME_DELAY_THAT_LETS_THE_TEST_GO_FIRST_SECONDS,
         plant=LOCKED_DOWN_PLANT,
     ),
     RobotConfig(
@@ -62,7 +57,6 @@ LOCKED_DOWN_ROBOTS = [
     RobotConfig(
         name=LOCKDOWN_WHILE_RETURN_HOME_PAUSED,
         task_duration_in_seconds=TASK_DURATION_THAT_LEAVES_TIME_TO_PAUSE_RETURN_HOME_SECONDS,
-        return_home_delay_in_seconds=PROMPT_RETURN_HOME_DELAY_SECONDS,
         plant=LOCKED_DOWN_PLANT,
     ),
 ]
@@ -84,7 +78,7 @@ def test_lockdown_of_one_plant_leaves_another_plant_alone(
     """
     armada: Armada = armada_with_robot_roster(ROSTER)
     backend_url: str = armada.flotilla_backend.backend_url
-    idle: IsarRobot = armada.robots[LOCKDOWN_WHILE_IDLE]
+    returning: IsarRobot = armada.robots[LOCKDOWN_WHILE_RETURNING_HOME]
     on_mission: IsarRobot = armada.robots[LOCKDOWN_DURING_MISSION]
     bystander: IsarRobot = armada.robots[BYSTANDER_ON_ANOTHER_PLANT]
     paused: IsarRobot = armada.robots[LOCKDOWN_WHILE_RETURN_HOME_PAUSED]
@@ -117,24 +111,28 @@ def test_lockdown_of_one_plant_leaves_another_plant_alone(
         timeout=TIMEOUT_SECONDS,
     )
 
-    mission = create_dummy_mission(backend_url, idle.installation_code)
-    operator_on_plant_to_be_locked_down.schedule_mission(mission, idle)
-    idle_run: Dict = wait_for_mission_run_of_mission(backend_url, mission["id"])
+    mission = create_dummy_mission(backend_url, returning.installation_code)
+    operator_on_plant_to_be_locked_down.schedule_mission(mission, returning)
+    returning_run: Dict = wait_for_mission_run_of_mission(backend_url, mission["id"])
 
     mission = create_dummy_mission(backend_url, on_mission.installation_code)
     operator_on_plant_to_be_locked_down.schedule_mission(mission, on_mission)
     interrupted_run: Dict = wait_for_mission_run_of_mission(backend_url, mission["id"])
 
     wait_for_mission_run_status(
-        backend_url, idle_run["id"], "Successful", timeout=TIMEOUT_SECONDS
+        backend_url, returning_run["id"], "Successful", timeout=TIMEOUT_SECONDS
     )
     wait_for_robot_status(
-        backend_url, LOCKDOWN_WHILE_IDLE, "Available", timeout=TIMEOUT_SECONDS
+        backend_url,
+        LOCKDOWN_WHILE_RETURNING_HOME,
+        "ReturningHome",
+        timeout=TIMEOUT_SECONDS,
     )
     wait_for_second_task_status_of_mission_run(
         backend_url, interrupted_run["id"], "InProgress", timeout=TIMEOUT_SECONDS
     )
-    # AwaitNextMission -> GoingToLockdown -> Lockdown
+    # ReturningHome -> GoingToLockdown -> Lockdown, by carrying on with the
+    # return home rather than starting a new one
     # Monitor -> StoppingGoToLockdown -> GoingToLockdownWithMission ->
     # LockdownWithMission
     # ReturnHomePaused -> GoingToLockdown -> Lockdown, by resuming the paused
@@ -171,7 +169,7 @@ def test_lockdown_of_one_plant_leaves_another_plant_alone(
     wait_for_all_mission_run_statuses(
         backend_url,
         {
-            idle_run["id"]: "Successful",
+            returning_run["id"]: "Successful",
             interrupted_run["id"]: "Successful",
             paused_run["id"]: "Successful",
         },
@@ -182,5 +180,5 @@ def test_lockdown_of_one_plant_leaves_another_plant_alone(
         {robot.name: "Home" for robot in LOCKED_DOWN_ROBOTS},
         timeout=TIMEOUT_SECONDS,
     )
-    for robot in (idle, on_mission, paused):
+    for robot in (returning, on_mission, paused):
         operator_on_plant_to_be_locked_down.expect_robot_status(robot, "Home")

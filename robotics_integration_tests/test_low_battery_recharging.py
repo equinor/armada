@@ -36,13 +36,14 @@ _robot_that_starts_fully_charged_and_drains_quickly = partial(
     battery_poll_interval_in_seconds=1.0,
 )
 
-# AwaitNextMission -> GoingToRecharging -> Recharging -> Home
-LOW_BATTERY_WHILE_IDLE = _robot_that_starts_fully_charged_and_drains_quickly(
-    name="LowBatteryWhileIdle",
-    task_duration_in_seconds=5.0,
-    mission_battery_start_threshold=85.0,
+# ISAR sends a robot home as soon as its mission ends, so this one runs low on
+# its way home.
+# ReturningHome -> GoingToRecharging -> Recharging -> Home
+LOW_BATTERY_WHILE_RETURNING_HOME = _robot_that_starts_fully_charged_and_drains_quickly(
+    name="LowBatteryWhileReturningHome",
+    task_duration_in_seconds=10.0,
+    mission_battery_start_threshold=78.0,
     battery_recharge_threshold=98.0,
-    return_home_delay_in_seconds=30,
 )
 # Monitor -> StoppingGoToRecharge -> GoingToRechargingWithMission ->
 # RechargingWithMission, then the mission is resumed
@@ -53,7 +54,10 @@ LOW_BATTERY_DURING_MISSION = _robot_that_starts_fully_charged_and_drains_quickly
     battery_recharge_threshold=96.0,
 )
 
-ROSTER: List[RobotConfig] = [LOW_BATTERY_WHILE_IDLE, LOW_BATTERY_DURING_MISSION]
+ROSTER: List[RobotConfig] = [
+    LOW_BATTERY_WHILE_RETURNING_HOME,
+    LOW_BATTERY_DURING_MISSION,
+]
 
 
 def _seconds_away_from_home_until_battery_runs_low(robot: RobotConfig) -> float:
@@ -61,26 +65,26 @@ def _seconds_away_from_home_until_battery_runs_low(robot: RobotConfig) -> float:
 
 
 def _assert_the_batteries_run_low_at_the_intended_time() -> None:
-    idle, on_mission = LOW_BATTERY_WHILE_IDLE, LOW_BATTERY_DURING_MISSION
+    returning, on_mission = LOW_BATTERY_WHILE_RETURNING_HOME, LOW_BATTERY_DURING_MISSION
 
-    idle_mission_seconds: float = (
-        DUMMY_MISSION_TASK_COUNT * idle.task_duration_in_seconds
+    mission_seconds: float = (
+        DUMMY_MISSION_TASK_COUNT * returning.task_duration_in_seconds
         + MISSION_START_AND_COMPLETION_SECONDS
     )
-    idle_runs_low_after_seconds: float = _seconds_away_from_home_until_battery_runs_low(
-        idle
+    runs_low_after_seconds: float = _seconds_away_from_home_until_battery_runs_low(
+        returning
     )
     assert (
-        idle_mission_seconds < idle_runs_low_after_seconds
-    ), "The idle robot must run low after its mission, not during it"
+        mission_seconds < runs_low_after_seconds
+    ), "The returning robot must run low after its mission, not during it"
+    # A simulated return home lasts at least one task duration.
     assert (
-        idle_runs_low_after_seconds
-        < idle_mission_seconds + idle.return_home_delay_in_seconds
-    ), "The idle robot must run low before it returns home on its own and charges"
+        runs_low_after_seconds < mission_seconds + returning.task_duration_in_seconds
+    ), "The returning robot must run low before it is home and charges"
 
     # The waits in flotilla_backend_api poll once a second.
     seconds_spent_recharging: float = (
-        idle.battery_recharge_threshold - idle.mission_battery_start_threshold
+        returning.battery_recharge_threshold - returning.mission_battery_start_threshold
     ) / CHARGE_PER_SECOND
     assert (
         seconds_spent_recharging > 5
@@ -97,7 +101,7 @@ def _assert_the_batteries_run_low_at_the_intended_time() -> None:
 _assert_the_batteries_run_low_at_the_intended_time()
 
 
-def test_low_battery_while_idle_and_during_mission(
+def test_low_battery_while_returning_home_and_during_mission(
     armada_with_robot_roster,
     sign_in_to_flotilla,
 ) -> None:
@@ -119,14 +123,14 @@ def test_low_battery_while_idle_and_during_mission(
     wait_for_all_robot_statuses(
         backend_url,
         {
-            LOW_BATTERY_WHILE_IDLE.name: "Recharging",
+            LOW_BATTERY_WHILE_RETURNING_HOME.name: "Recharging",
             # Only reachable when the stop handed the mission back as an
             # AbortedMission (equinor/isar#1176).
             LOW_BATTERY_DURING_MISSION.name: "RechargingWithMission",
         },
         timeout=TIMEOUT_FOR_BATTERY_TO_RUN_DOWN_AND_RECHARGE_SECONDS,
     )
-    # The idle robot finished its mission before running low; the other
+    # The returning robot finished its mission before running low; the other
     # robot's mission is resumed once it has recharged.
     wait_for_all_mission_run_statuses(
         backend_url,
