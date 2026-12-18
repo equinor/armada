@@ -1,3 +1,4 @@
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -17,6 +18,7 @@ def test_all_storage_accounts_use_configured_azurite_account(monkeypatch, accoun
     container = create_sara_container(
         network=Mock(),
         keycloak=Keycloak(container=Mock(), port=8080, alias="keycloak"),
+        ca_certificate_file=Path("ca.pem"),
         database_connection_string="local-database",
         raw_storage_connection_string=connection_string,
         mqtt_credentials=MqttCredentials("", "", "", {"sara": "test-password"}),
