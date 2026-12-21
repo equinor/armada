@@ -15,9 +15,7 @@ on:
 
 jobs:
   trivy-scan:
-    uses: ./.github/workflows/trivy_config_scan.yml
-    with:
-      kustomize_overlay: robotics_integration_tests/custom_containers/argo_install
+    uses: equinor/armada/.github/workflows/trivy_config_scan.yml@main
     permissions:
       security-events: write
       contents: read

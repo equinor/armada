@@ -27,7 +27,7 @@ ANON_ACCOUNT = "armadaanon"
 VIS_ACCOUNT = "armadavis"
 WORKFLOW_GROUP = "argoproj.io"
 KIND_VERSION = "v0.29.0"
-ARGO_INSTALL = Path(__file__).with_name("argo_install")
+ARGO_VERSION = "v4.1.1"
 ANALYZER_SCRIPT = (
     Path(__file__).resolve().parents[1] / "custom_images/argo_analyzer/analyze.py"
 )
@@ -80,17 +80,13 @@ def _download_kind(destination: Path) -> None:
 
 @contextmanager
 def create_argo_cluster(test_id: str, tmp_path: Path) -> Iterator[tuple[Path, str]]:
-    for tool in ("kubectl", "helm"):
-        if shutil.which(tool) is None:
-            raise RuntimeError(f"The SARA Argo fixture requires {tool} on PATH")
+    if shutil.which("kubectl") is None:
+        raise RuntimeError("The SARA Argo fixture requires kubectl on PATH")
 
     cluster = f"armada-sara-{test_id}"
     with TemporaryDirectory(dir=tmp_path) as directory:
         kind = Path(directory) / "kind"
         kubeconfig = Path(directory) / "kubeconfig"
-        overlay = Path(directory) / "argo_install"
-        shutil.copytree(ARGO_INSTALL, overlay)
-        manifests = _run("kubectl", "kustomize", "--enable-helm", str(overlay))
         _download_kind(kind)
         kubectl = ("kubectl", "--kubeconfig", str(kubeconfig))
         try:
@@ -107,16 +103,32 @@ def create_argo_cluster(test_id: str, tmp_path: Path) -> Iterator[tuple[Path, st
                 timeout=240,
             )
             _run(*kubectl, "create", "namespace", "argo")
-            _run(*kubectl, "apply", "--server-side", "-f", "-", stdin=manifests)
+            _run(
+                *kubectl,
+                "-n",
+                "argo",
+                "apply",
+                "--server-side",
+                "-f",
+                f"https://github.com/argoproj/argo-workflows/releases/download/{ARGO_VERSION}/install.yaml",
+            )
+            # The tests only need the workflow controller, not the Argo UI.
+            _run(
+                *kubectl,
+                "-n",
+                "argo",
+                "delete",
+                "deployment/argo-server",
+                "service/argo-server",
+                "--ignore-not-found",
+            )
             _run(
                 *kubectl,
                 "-n",
                 "argo",
                 "rollout",
                 "status",
-                "deployment",
-                "-l",
-                "app.kubernetes.io/component=workflow-controller",
+                "deployment/workflow-controller",
                 "--timeout=180s",
                 timeout=190,
             )
