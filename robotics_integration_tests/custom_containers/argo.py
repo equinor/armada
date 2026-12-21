@@ -25,10 +25,7 @@ from robotics_integration_tests.settings.settings import settings
 
 ANON_ACCOUNT = "armadaanon"
 VIS_ACCOUNT = "armadavis"
-WORKFLOW_GROUP = "argoproj.io"
-ANALYZER_SCRIPT = (
-    Path(__file__).resolve().parents[1] / "custom_images/argo_analyzer/analyze.py"
-)
+ANALYZER_DIR = Path(__file__).resolve().parents[1] / "custom_images/argo_analyzer"
 TEMPLATES = {
     "anonymizer": "anonymizer-workflow-templates",
     "rain-drop": "rain-drop-detector-workflow-templates",
@@ -185,68 +182,23 @@ class Argo:
         )
 
     def install_analyzer_templates(self) -> None:
-        parameters = (
-            "inputBlobStorageLocations",
-            "outputBlobStorageLocation",
-            "extras",
+        template_json = (ANALYZER_DIR / "workflow-template.json").read_text(
+            encoding="utf-8"
         )
+        source = (ANALYZER_DIR / "analyze.py").read_text(encoding="utf-8")
         for step, template in TEMPLATES.items():
-            self.apply(
-                {
-                    "apiVersion": f"{WORKFLOW_GROUP}/v1alpha1",
-                    "kind": "WorkflowTemplate",
-                    "metadata": {"name": template},
-                    "spec": {
-                        "templates": [
-                            {
-                                "name": "main",
-                                "inputs": {
-                                    "parameters": [{"name": p} for p in parameters]
-                                },
-                                "script": {
-                                    "image": "python:3-slim",
-                                    "command": ["python"],
-                                    "source": ANALYZER_SCRIPT.read_text(
-                                        encoding="utf-8"
-                                    ),
-                                    "env": [
-                                        {"name": "STEP", "value": step},
-                                        {
-                                            "name": "RAW_ACCOUNT",
-                                            "value": settings.AZURITE_ACCOUNT,
-                                        },
-                                        {
-                                            "name": "INPUTS",
-                                            "value": "{{inputs.parameters.inputBlobStorageLocations}}",
-                                        },
-                                        {
-                                            "name": "OUTPUT",
-                                            "value": "{{inputs.parameters.outputBlobStorageLocation}}",
-                                        },
-                                        {
-                                            "name": "BLOB_ENDPOINTS",
-                                            "valueFrom": {
-                                                "secretKeyRef": {
-                                                    "name": "blobs",
-                                                    "key": "endpoints",
-                                                }
-                                            },
-                                        },
-                                    ],
-                                },
-                                "outputs": {
-                                    "parameters": [
-                                        {
-                                            "name": "result",
-                                            "valueFrom": {"path": "/tmp/result.json"},
-                                        }
-                                    ]
-                                },
-                            }
-                        ],
-                    },
-                }
+            manifest = json.loads(template_json)
+            manifest["metadata"] = {"name": template}
+            (main,) = manifest["spec"]["templates"]
+            script = main["script"]
+            script["source"] = source
+            script["env"].extend(
+                [
+                    {"name": "STEP", "value": step},
+                    {"name": "RAW_ACCOUNT", "value": settings.AZURITE_ACCOUNT},
+                ]
             )
+            self.apply(manifest)
 
     def workflow(self, name: str) -> dict:
         return json.loads(self.kubectl("get", "workflow", name, "-o", "json"))
@@ -292,55 +244,7 @@ def create_argo_environment(
 def _configure_namespace(
     argo: Argo, network: Network, storage: ArmadaStorage, node: Container
 ) -> None:
-    argo.apply(
-        {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": {"name": "armada"}},
-        {
-            "apiVersion": "rbac.authorization.k8s.io/v1",
-            "kind": "Role",
-            "metadata": {"name": "armada"},
-            "rules": [
-                {
-                    "apiGroups": [WORKFLOW_GROUP],
-                    "resources": ["workflows"],
-                    "verbs": ["create", "get", "list", "watch", "patch"],
-                },
-            ],
-        },
-        {
-            "apiVersion": "rbac.authorization.k8s.io/v1",
-            "kind": "RoleBinding",
-            "metadata": {"name": "armada"},
-            "roleRef": {
-                "apiGroup": "rbac.authorization.k8s.io",
-                "kind": "Role",
-                "name": "armada",
-            },
-            "subjects": [{"kind": "ServiceAccount", "name": "armada"}],
-        },
-        {
-            "apiVersion": "rbac.authorization.k8s.io/v1",
-            "kind": "Role",
-            "metadata": {"name": "workflow-executor"},
-            "rules": [
-                {
-                    "apiGroups": [WORKFLOW_GROUP],
-                    "resources": ["workflowtaskresults"],
-                    "verbs": ["create", "patch"],
-                },
-            ],
-        },
-        {
-            "apiVersion": "rbac.authorization.k8s.io/v1",
-            "kind": "RoleBinding",
-            "metadata": {"name": "workflow-executor"},
-            "roleRef": {
-                "apiGroup": "rbac.authorization.k8s.io",
-                "kind": "Role",
-                "name": "workflow-executor",
-            },
-            "subjects": [{"kind": "ServiceAccount", "name": "default"}],
-        },
-    )
+    argo.kubectl("apply", "--server-side", "-f", str(ANALYZER_DIR / "rbac.json"))
     config = json.loads(
         argo.kubectl("config", "view", "--minify", "--raw", "-o", "json")
     )

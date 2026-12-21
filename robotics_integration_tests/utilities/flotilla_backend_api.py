@@ -19,6 +19,10 @@ from robotics_integration_tests.utilities.authentication import (
 DUMMY_MISSION_ANALYSIS_TYPE = "Fencilla"
 
 
+def mission_task_tags(mission_run: dict) -> dict[str, str]:
+    return {task["id"]: task["tagId"] for task in mission_run["tasks"]}
+
+
 def _add_headers() -> Dict[str, str]:
     access_token: str = retrieve_access_token_for_integration_tests_app(
         settings.FLOTILLA_SCOPE

@@ -17,6 +17,7 @@ from robotics_integration_tests.utilities.blob_storage import (
 from robotics_integration_tests.utilities.flotilla_backend_api import (
     create_dummy_mission,
     get_mission_run_by_id,
+    mission_task_tags,
     wait_for_mission_run_of_mission,
     wait_for_mission_run_status,
     wait_for_robot_status,
@@ -123,9 +124,5 @@ def test_simple_mission_pausing_and_resuming_successfully(
 
     SaraInspectionApi(armada.sara.backend_url).wait_for_mission_records(
         robot.installation_code,
-        {
-            mission_run_id: {
-                task["id"]: task["tagId"] for task in completed_mission["tasks"]
-            }
-        },
+        {mission_run_id: mission_task_tags(completed_mission)},
     )

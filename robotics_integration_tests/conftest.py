@@ -540,14 +540,17 @@ def flotilla_backend(
 
 
 @pytest.fixture
-def argo_environment(request: pytest.FixtureRequest):
-    return request.getfixturevalue("_argo_environment") if _uses_argo(request) else None
-
-
-@pytest.fixture
-def _argo_environment(
-    network: Network, armada_storage: ArmadaStorage, test_id: str, tmp_path: Path
+def argo_environment(
+    request: pytest.FixtureRequest,
+    network: Network,
+    armada_storage: ArmadaStorage,
+    test_id: str,
+    tmp_path: Path,
 ):
+    if not _uses_argo(request):
+        yield None
+        return
+
     with (
         create_argo_cluster(test_id, tmp_path) as (kubeconfig, node_name),
         create_argo_environment(

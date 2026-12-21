@@ -15,10 +15,10 @@ from robotics_integration_tests.settings.settings import settings
 from robotics_integration_tests.utilities.sara_backend_api import SaraInspectionApi
 
 
-def _workflows(run: dict) -> list[dict]:
-    steps = sorted(run["workflows"], key=lambda w: w["stepNumber"])
-    assert [w["workflowType"] for w in steps] == ["anonymizer", "rain-drop", "fencilla"]
-    return steps
+def _dag_tasks(workflow: dict) -> list[dict]:
+    spec = workflow["spec"]
+    (entrypoint,) = [t for t in spec["templates"] if t["name"] == spec["entrypoint"]]
+    return entrypoint["dag"]["tasks"]
 
 
 def _read_blob(armada: Armada, location: dict) -> bytes:
@@ -80,44 +80,42 @@ def _assert_fencilla_result(record: dict, analysis: dict, workflow: dict) -> Non
     assert result["confidence"] == pytest.approx(0.9)
 
 
-def assert_fencilla_results_and_artifacts(
-    armada: Armada, argo: Argo, sara: SaraInspectionApi, inspection_ids: list[str]
+def assert_analysis_results_and_artifacts(
+    armada: Armada,
+    argo: Argo,
+    sara: SaraInspectionApi,
+    inspection_id: str,
+    analysis_type: str,
 ) -> None:
-    for inspection_id in inspection_ids:
-        record, analysis, run = sara.wait_for_fencilla_success(inspection_id)
-        anonymizer, rain, fencilla = _workflows(run)
-        assert [w["status"] for w in (anonymizer, rain, fencilla)] == ["Succeeded"] * 3
-        _assert_fencilla_result(record, analysis, fencilla)
+    record, analysis, run = sara.wait_for_analysis_success(inspection_id, analysis_type)
+    steps = sorted(run["workflows"], key=lambda w: w["stepNumber"])
+    expected_steps = {
+        "Anonymize": ["anonymizer"],
+        "Fencilla": ["anonymizer", "rain-drop", "fencilla"],
+    }
+    assert [w["workflowType"] for w in steps] == expected_steps[analysis_type]
+    for step in steps:
+        assert step["status"] == "Succeeded", step["id"]
 
-        assert (
-            record["blobStorageLocation"]["storageAccount"] == settings.AZURITE_ACCOUNT
-        )
-        assert (
-            run["id"]
-            in json.loads(fencilla["resultJson"])["outputBlobStorageLocation"][
-                "blobName"
-            ]
-        )
-        anon, anon_bytes = _artifact(
-            armada, anonymizer, analysis["anonymizedSAS"], ANON_ACCOUNT
-        )
-        _, final_bytes = _artifact(
-            armada, fencilla, analysis["visualizedSAS"], VIS_ACCOUNT
-        )
-        assert (
-            anon_bytes
-            == _read_blob(armada, record["blobStorageLocation"])
-            == final_bytes
-            != b""
-        )
+    assert record["blobStorageLocation"]["storageAccount"] == settings.AZURITE_ACCOUNT
+    anon, anon_bytes = _artifact(
+        armada, steps[0], analysis["anonymizedSAS"], ANON_ACCOUNT
+    )
+    assert anon_bytes == _read_blob(armada, record["blobStorageLocation"]) != b""
+    if analysis_type == "Anonymize":
+        return
 
-        workflow = argo.workflow(fencilla["argoWorkflowName"])
-        for gate_or_analyzer in (rain, fencilla):
-            step_id = gate_or_analyzer["id"].replace("-", "")
-            (task,) = [
-                t
-                for t in workflow["spec"]["templates"][0]["dag"]["tasks"]
-                if t["name"].endswith(step_id)
-            ]
-            args = {p["name"]: p["value"] for p in task["arguments"]["parameters"]}
-            assert json.loads(args["inputBlobStorageLocations"]) == [anon]
+    _, rain, fencilla = steps
+    _assert_fencilla_result(record, analysis, fencilla)
+    final, final_bytes = _artifact(
+        armada, fencilla, analysis["visualizedSAS"], VIS_ACCOUNT
+    )
+    assert run["id"] in final["blobName"]
+    assert final_bytes == anon_bytes
+
+    tasks = _dag_tasks(argo.workflow(fencilla["argoWorkflowName"]))
+    for gate_or_analyzer in (rain, fencilla):
+        step_id = gate_or_analyzer["id"].replace("-", "")
+        (task,) = [t for t in tasks if t["name"].endswith(step_id)]
+        args = {p["name"]: p["value"] for p in task["arguments"]["parameters"]}
+        assert json.loads(args["inputBlobStorageLocations"]) == [anon]

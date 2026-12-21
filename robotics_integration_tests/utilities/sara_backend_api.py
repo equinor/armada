@@ -80,6 +80,8 @@ class SaraInspectionApi:
         }
         deadline = time.monotonic() + timeout
         observed: dict[str, Counter] = {}
+        check_absence = any(not tasks for tasks in expected_tasks.values())
+        previous_match = False
         while time.monotonic() < deadline:
             records: dict[str, list[dict]] = {mid: [] for mid in expected}
             page_number = 1
@@ -118,18 +120,20 @@ class SaraInspectionApi:
                     f"Unexpected or duplicate SARA inspections for {installation}: "
                     f"expected {expected}, observed {observed}"
                 )
-            if observed == expected:
+            matches = observed == expected
+            if matches and (not check_absence or previous_match):
                 return {
                     mid: {r["inspectionId"]: r for r in items}
                     for mid, items in records.items()
                 }
+            previous_match = matches
             time.sleep(1)
         raise AssertionError(
             f"SARA inspections for {installation}: expected {expected}, observed {observed}"
         )
 
-    def wait_for_fencilla_success(
-        self, inspection_id: str, timeout: float = 180
+    def wait_for_analysis_success(
+        self, inspection_id: str, analysis_type: str, timeout: float = 180
     ) -> tuple[dict, dict, dict]:
         deadline = time.monotonic() + timeout
         observed = []
@@ -137,10 +141,14 @@ class SaraInspectionApi:
             record = self._get(
                 f"inspection-record/inspection-id/{inspection_id}"
             ).json()
-            analyses = [
-                a for a in record["analyses"] if a["analysisType"] == "Fencilla"
-            ]
-            assert len(analyses) == 1, record["analyses"]
+            analyses = record["analyses"]
+            if not analyses:
+                time.sleep(1)
+                continue
+            types = [a["analysisType"] for a in analyses]
+            assert types == [
+                analysis_type
+            ], f"SARA inspection {inspection_id} expected {analysis_type}, got {types}"
             analysis = analyses[0]
             observed = [
                 (r["id"], r["runNumber"], r["status"]) for r in analysis["runs"]
@@ -160,6 +168,6 @@ class SaraInspectionApi:
                     )
             time.sleep(1)
         raise AssertionError(
-            f"SARA inspection {inspection_id} expected a successful Fencilla run; "
+            f"SARA inspection {inspection_id} expected a successful {analysis_type} run; "
             f"observed (id, number, status): {observed}"
         )

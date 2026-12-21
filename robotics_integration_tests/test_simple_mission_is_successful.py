@@ -13,12 +13,13 @@ from robotics_integration_tests.utilities.blob_storage import (
 )
 from robotics_integration_tests.utilities.flotilla_backend_api import (
     create_dummy_mission,
+    mission_task_tags,
     wait_for_mission_run_of_mission,
     wait_for_mission_run_status,
     wait_for_robot_status,
 )
 from robotics_integration_tests.utilities.sara_analysis_assertions import (
-    assert_fencilla_results_and_artifacts,
+    assert_analysis_results_and_artifacts,
 )
 from robotics_integration_tests.utilities.sara_backend_api import SaraInspectionApi
 
@@ -63,26 +64,17 @@ def test_simple_mission_with_three_tags_is_successful(
     operator.expect_robot_status(robot, "Home")
 
     sara = SaraInspectionApi(armada.sara.backend_url)
-    tasks = {task["id"]: task["tagId"] for task in mission_run["tasks"]}
+    tasks = mission_task_tags(mission_run)
     records = sara.wait_for_mission_records(
         robot.installation_code, {mission_run["id"]: tasks}
     )[mission_run["id"]]
-    assert {
-        record["tag"]: [a["analysisType"] for a in record["analyses"]]
-        for record in records.values()
-    } == {
-        "57-2030DC": ["Fencilla"],
-        "13-2036PT": ["Fencilla"],
-        "65-2015OH": ["Anonymize"],
+    expected = {
+        "57-2030DC": "Fencilla",
+        "13-2036PT": "Fencilla",
+        "65-2015OH": "Anonymize",
     }
-
-    assert_fencilla_results_and_artifacts(
-        armada,
-        argo_environment,
-        sara,
-        [
-            inspection_id
-            for inspection_id, record in records.items()
-            if record["tag"] in {"57-2030DC", "13-2036PT"}
-        ],
-    )
+    assert sorted(tasks.values()) == sorted(expected)
+    for inspection_id, record in records.items():
+        assert_analysis_results_and_artifacts(
+            armada, argo_environment, sara, inspection_id, expected[record["tag"]]
+        )

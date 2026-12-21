@@ -15,6 +15,7 @@ from robotics_integration_tests.utilities.blob_storage import (
 )
 from robotics_integration_tests.utilities.flotilla_backend_api import (
     create_dummy_mission,
+    mission_task_tags,
     wait_for_all_mission_run_statuses,
     wait_for_all_robot_statuses,
     wait_for_mission_run_of_mission,
@@ -93,10 +94,7 @@ def test_robots_play_out_their_missions_without_interference(
         expected_tasks[mission_id] = (
             {}
             if robot.should_fail_normal_task
-            else {
-                task["id"]: task["tagId"]
-                for task in completed_runs[mission_id]["tasks"]
-            }
+            else mission_task_tags(completed_runs[mission_id])
         )
     SaraInspectionApi(armada.sara.backend_url).wait_for_mission_records(
         ROSTER[0].plant.installation_code, expected_tasks
