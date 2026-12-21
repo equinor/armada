@@ -26,8 +26,6 @@ from robotics_integration_tests.settings.settings import settings
 ANON_ACCOUNT = "armadaanon"
 VIS_ACCOUNT = "armadavis"
 WORKFLOW_GROUP = "argoproj.io"
-KIND_VERSION = "v0.29.0"
-ARGO_VERSION = "v4.1.1"
 ANALYZER_SCRIPT = (
     Path(__file__).resolve().parents[1] / "custom_images/argo_analyzer/analyze.py"
 )
@@ -59,6 +57,19 @@ def _run(*command: str, stdin: str | None = None, timeout: int = 90) -> str:
     return result.stdout
 
 
+def _latest_release(repository: str) -> str:
+    # Resolve the tag once so every asset of a release comes from the same version.
+    response = requests.head(
+        f"https://github.com/{repository}/releases/latest", timeout=30
+    )
+    response.raise_for_status()
+    tag = response.headers.get("Location", "").rpartition("/releases/tag/")[2]
+    if not tag:
+        raise RuntimeError(f"Could not resolve the latest release of {repository}")
+    logger.info(f"Using {repository} {tag}")
+    return tag
+
+
 def _download_kind(destination: Path) -> None:
     os_name = platform.system().lower()
     arch = {"x86_64": "amd64", "arm64": "arm64", "aarch64": "arm64"}.get(
@@ -67,13 +78,14 @@ def _download_kind(destination: Path) -> None:
     if os_name not in {"darwin", "linux"} or arch is None:
         raise RuntimeError(f"No kind fixture binary for {platform.platform()}")
 
-    url = f"https://github.com/kubernetes-sigs/kind/releases/download/{KIND_VERSION}/kind-{os_name}-{arch}"
+    version = _latest_release("kubernetes-sigs/kind")
+    url = f"https://github.com/kubernetes-sigs/kind/releases/download/{version}/kind-{os_name}-{arch}"
     checksum = requests.get(f"{url}.sha256sum", timeout=30)
     checksum.raise_for_status()
     binary = requests.get(url, timeout=60)
     binary.raise_for_status()
     if hashlib.sha256(binary.content).hexdigest() != checksum.text.split()[0]:
-        raise RuntimeError(f"kind {KIND_VERSION} download checksum does not match")
+        raise RuntimeError(f"kind {version} download checksum does not match")
     destination.write_bytes(binary.content)
     destination.chmod(0o755)
 
@@ -88,6 +100,7 @@ def create_argo_cluster(test_id: str, tmp_path: Path) -> Iterator[tuple[Path, st
         kind = Path(directory) / "kind"
         kubeconfig = Path(directory) / "kubeconfig"
         _download_kind(kind)
+        argo_version = _latest_release("argoproj/argo-workflows")
         kubectl = ("kubectl", "--kubeconfig", str(kubeconfig))
         try:
             _run(
@@ -110,7 +123,7 @@ def create_argo_cluster(test_id: str, tmp_path: Path) -> Iterator[tuple[Path, st
                 "apply",
                 "--server-side",
                 "-f",
-                f"https://github.com/argoproj/argo-workflows/releases/download/{ARGO_VERSION}/install.yaml",
+                f"https://github.com/argoproj/argo-workflows/releases/download/{argo_version}/install.yaml",
             )
             # The tests only need the workflow controller, not the Argo UI.
             _run(
@@ -191,7 +204,7 @@ class Argo:
                                     "parameters": [{"name": p} for p in parameters]
                                 },
                                 "script": {
-                                    "image": "python:3.14.2-slim",
+                                    "image": "python:3-slim",
                                     "command": ["python"],
                                     "source": ANALYZER_SCRIPT.read_text(
                                         encoding="utf-8"

@@ -305,12 +305,13 @@ uv run --frozen pytest robotics_integration_tests/test_simple_mission_is_success
 ```
 
 The successful three-tag mission always verifies completed SARA analysis.
-Pytest starts a disposable kind cluster with a pinned Argo controller only
-when that mission runs. The fixture uses its own kubeconfig, not your current
-Kubernetes context, and deletes the cluster after the test. To run without
-Kubernetes, select tests with `-m "not sara_argo"` to exclude this mission.
-The SARA image and migration ref must correspond, just as in the other
-integration tests.
+Pytest starts a disposable kind cluster with the Argo controller only when
+that mission runs. It downloads the latest kind and Argo Workflows releases
+and logs the versions it resolved. The fixture uses its own kubeconfig, not
+your current Kubernetes context, and deletes the cluster after the test. To
+run without Kubernetes, select tests with `-m "not sara_argo"` to exclude this
+mission. The SARA image and migration ref must correspond, just as in the
+other integration tests.
 
 The real controller runs the Fencilla DAG SARA submits. Lightweight test workloads
 read and write Azurite blobs instead of running the analyzer models. The mission
