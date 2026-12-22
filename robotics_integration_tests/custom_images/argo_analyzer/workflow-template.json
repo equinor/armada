@@ -1,0 +1,35 @@
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "WorkflowTemplate",
+  "spec": {
+    "templates": [
+      {
+        "name": "main",
+        "inputs": {
+          "parameters": [
+            {"name": "inputBlobStorageLocations"},
+            {"name": "outputBlobStorageLocation"},
+            {"name": "extras"}
+          ]
+        },
+        "script": {
+          "image": "python:3-slim",
+          "command": ["python"],
+          "env": [
+            {"name": "INPUTS", "value": "{{inputs.parameters.inputBlobStorageLocations}}"},
+            {"name": "OUTPUT", "value": "{{inputs.parameters.outputBlobStorageLocation}}"},
+            {
+              "name": "BLOB_ENDPOINTS",
+              "valueFrom": {"secretKeyRef": {"name": "blobs", "key": "endpoints"}}
+            }
+          ]
+        },
+        "outputs": {
+          "parameters": [
+            {"name": "result", "valueFrom": {"path": "/tmp/result.json"}}
+          ]
+        }
+      }
+    ]
+  }
+}

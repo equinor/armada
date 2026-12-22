@@ -17,11 +17,13 @@ from robotics_integration_tests.utilities.blob_storage import (
 from robotics_integration_tests.utilities.flotilla_backend_api import (
     create_dummy_mission,
     get_mission_run_by_id,
+    mission_task_tags,
     wait_for_mission_run_of_mission,
     wait_for_mission_run_status,
     wait_for_robot_status,
     wait_for_second_task_status_of_mission_run,
 )
+from robotics_integration_tests.utilities.sara_backend_api import SaraInspectionApi
 
 # The unauthorised attempts are made in a browser, between the second task
 # starting and the operator pausing, and take several seconds.
@@ -98,7 +100,7 @@ def test_simple_mission_pausing_and_resuming_successfully(
         expected_status="Ongoing",
     )
 
-    wait_for_mission_run_status(
+    completed_mission = wait_for_mission_run_status(
         backend_url=backend_url,
         mission_run_id=mission_run_id,
         expected_status="Successful",
@@ -119,3 +121,8 @@ def test_simple_mission_pausing_and_resuming_successfully(
         expected_status="Home",
     )
     operator.expect_robot_status(robot, "Home")
+
+    SaraInspectionApi(armada.sara.backend_url).wait_for_mission_records(
+        robot.installation_code,
+        {mission_run_id: mission_task_tags(completed_mission)},
+    )

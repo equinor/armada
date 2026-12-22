@@ -256,7 +256,7 @@ The suite needs no secrets and no `.env`. Authentication runs against a local Ke
 the MQTT credentials are generated per run. The service images are public ghcr.io packages, so
 no registry login is needed either.
 
-You may now run the tests with
+With Docker running and `kubectl` on `PATH`, run the full suite with:
 
 ```bash
 uv run pytest -s .
@@ -296,6 +296,32 @@ SARA_GIT_REPOSITORY_FOR_MIGRATIONS_REF=dev \
 uv run pytest -s -n auto --ignore=robotics_integration_tests/unit robotics_integration_tests
 ```
 
+### SARA analysis tests
+
+From the repository root, with Docker running and `kubectl` on `PATH`:
+
+```bash
+uv run --frozen pytest robotics_integration_tests/test_simple_mission_is_successful.py
+```
+
+The successful three-tag mission always verifies completed SARA analysis.
+Pytest starts a disposable kind cluster with the Argo controller only when
+that mission runs. It downloads the latest kind and Argo Workflows releases
+and logs the versions it resolved. These releases and the `python:3-slim`
+analyzer image intentionally track upstream changes so compatibility problems
+surface in integration tests. The fixture uses its own kubeconfig, not
+your current Kubernetes context, and deletes the cluster after the test. To
+run without Kubernetes, select tests with `-m "not sara_argo"` to exclude this
+mission. The SARA image and migration ref must correspond, just as in the
+other integration tests.
+
+The real controller runs the workflows SARA submits. Lightweight test workloads
+read and write Azurite blobs instead of running the analyzer models. The mission
+test checks both Fencilla results, downloads their anonymized and visualized
+artifacts, and verifies the standalone Anonymize run and its download. The
+pause/resume and parallel mission tests check that SARA associates inspections
+with the right tasks and runs without needing completed analyses.
+
 ### Running against locally built images
 
 By default the tests pull
@@ -308,7 +334,7 @@ To close that gap, build the images from your local working copies:
 
 ```bash
 scripts/build_local_images.sh           # build and verify
-scripts/build_local_images.sh --run     # ... and run the full suite against them
+scripts/build_local_images.sh --run     # ... and run the full integration suite (requires kubectl)
 ```
 
 The script expects the sibling checkouts of the superrepo (`../isar`, `../isar-robot`,
@@ -321,6 +347,9 @@ and `SARA_MIGRATIONS_SOURCE_DIR`, so application code and schema always agree. T
 mounted read-only and copied into the migrations container, which means **uncommitted and
 untracked migrations are picked up**. Set either variable on its own if you want to mix a local
 schema with published images.
+
+To run only the SARA analysis test against local images, use the environment
+variables printed by the build script with `uv run --frozen pytest -m sara_argo robotics_integration_tests`.
 
 Two things worth knowing:
 
