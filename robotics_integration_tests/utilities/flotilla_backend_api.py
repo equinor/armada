@@ -182,12 +182,16 @@ def create_dummy_mission(backend_url: str, installation_code: str) -> Dict:
 
 
 def wait_for_mission_run_of_mission(
-    backend_url: str, mission_id: str, timeout: int = 60
+    backend_url: str,
+    mission_id: str,
+    timeout: int = 60,
+    *,
+    previous_run_id: str | None = None,
 ) -> Dict:
-    """Wait for the mission run created when a mission definition is scheduled.
+    """Wait for the sole run of a mission definition scheduled once.
 
-    Scheduling in the frontend hands the test no mission run, so it is looked up
-    by its definition, which is only scheduled once.
+    After an ISAR restart, the previous run may still be visible until
+    Flotilla deletes it and schedules its replacement.
     """
     deadline: float = time.monotonic() + timeout
     while True:
@@ -204,12 +208,14 @@ def wait_for_mission_run_of_mission(
                 f"Mission {mission_id} was scheduled once but has "
                 f"{len(mission_runs)} mission runs"
             )
-            return mission_runs[0]
+            if mission_runs[0]["id"] != previous_run_id:
+                return mission_runs[0]
 
         if time.monotonic() >= deadline:
             raise RuntimeError(
-                f"No mission run was created for mission {mission_id} within "
-                f"{timeout} seconds of scheduling it"
+                f"No new run for mission {mission_id} within {timeout}s. "
+                f"Previous ID: {previous_run_id}, last seen: "
+                f"{[run['id'] for run in mission_runs]}"
             )
         time.sleep(1)
 
