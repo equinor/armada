@@ -59,7 +59,7 @@ jobs:
         run: npm audit fix
 
       - name: Create Pull Request
-        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 #v8
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 #v8
         with:
           commit-message: "GHA: Frontend dependency ${{ inputs.operation == 'audit-fix' && 'security fix' || 'update' }}"
           title: "Frontend dependency ${{ inputs.operation == 'audit-fix' && 'security fix' || 'update' }}"
